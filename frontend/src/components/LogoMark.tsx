@@ -11,17 +11,11 @@ export function LogoMark({ size = 'compact' }: LogoMarkProps) {
 
   return (
     <img
-      src="/belesiri-logo.jpg"
+      src="/belesiri-logo.png"
       alt="BeleSiri — ಬೆಳೆಸಿರಿ"
       className={`select-none object-contain transition-transform duration-300 ${
-        isHero ? 'h-36 w-auto sm:h-48' : 'h-10 w-auto sm:h-12'
+        isHero ? 'h-44 w-auto sm:h-52' : 'h-11 w-auto sm:h-12'
       }`}
-      style={{
-        maskImage:
-          'radial-gradient(ellipse 90% 88% at 50% 50%, #000 66%, transparent 100%)',
-        WebkitMaskImage:
-          'radial-gradient(ellipse 90% 88% at 50% 50%, #000 66%, transparent 100%)',
-      }}
     />
   )
 }
