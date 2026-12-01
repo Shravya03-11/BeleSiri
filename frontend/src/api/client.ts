@@ -1,6 +1,20 @@
 export type Grade = 'A' | 'B' | 'C'
 export type RiskLevel = 'NORMAL' | 'ELEVATED_RISK' | 'CRASH_ALERT'
 
+export interface CommodityItem {
+  id: number
+  name: string
+  kannada_name: string
+  category: string
+  default_unit: string
+  has_market_data: boolean
+  latest_modal_price_per_kg: number | null
+  latest_market_name: string | null
+  latest_change_pct: number | null
+  latest_trend: 'UP' | 'DOWN' | 'STABLE' | null
+  source_type: string | null
+}
+
 export interface MarketPriceRecord {
   id: number
   commodity: string
@@ -20,6 +34,156 @@ export interface MarketPriceRecord {
   source: string
   source_type: string
   last_updated: string
+}
+
+export interface PriceHistoryPoint {
+  price_date: string
+  market_name: string
+  district: string
+  min_price_per_kg: number
+  max_price_per_kg: number
+  modal_price_per_kg: number
+  arrivals_tons: number
+  source: string
+  source_type: string
+  is_delayed: boolean
+}
+
+export interface MarketTrendResponse {
+  commodity: string
+  market_name: string
+  days: number
+  data_available: boolean
+  unit: string
+  data_status: 'live' | 'delayed' | 'csv_import' | 'demonstration' | 'unavailable'
+  source: string
+  last_updated: string
+  latest_modal: number | null
+  previous_modal: number | null
+  avg_period: number | null
+  change_pct: number | null
+  trend_direction: 'UP' | 'DOWN' | 'STABLE' | 'UNAVAILABLE'
+  available_markets: string[]
+  series: PriceHistoryPoint[]
+}
+
+export interface MarketCompareResponse {
+  commodities: string[]
+  days: number
+  unit: string
+  data_status: string
+  series: Record<string, string | number>[]
+  market_comparison: {
+    commodity: string
+    market_name: string
+    district: string
+    modal_price_per_kg: number
+    arrivals_tons: number
+    source_type: string
+  }[]
+}
+
+export interface DiscoveryResponse {
+  popular_commodities: {
+    commodity: string
+    market_name: string
+    district: string
+    modal_price_per_kg: number
+    change_pct: number
+    arrivals_tons: number
+    arrival_ratio: number
+    source_type: string
+    price_date: string
+  }[]
+  declining_prices: {
+    commodity: string
+    market_name: string
+    district: string
+    modal_price_per_kg: number
+    change_pct: number
+    price_date: string
+  }[]
+  rising_prices: {
+    commodity: string
+    market_name: string
+    district: string
+    modal_price_per_kg: number
+    change_pct: number
+    price_date: string
+  }[]
+  high_arrivals: {
+    commodity: string
+    market_name: string
+    arrivals_tons: number
+    arrival_ratio: number
+    modal_price_per_kg: number
+  }[]
+  better_markets: {
+    commodity: string
+    low_market: string
+    low_price: number
+    best_market: string
+    best_price: number
+    spread_per_kg: number
+  }[]
+  buyer_opportunities: {
+    buyer_name: string
+    buyer_type: string
+    hub_name: string
+    commodity: string
+    offer_price_per_kg: number
+    available_capacity_kg: number
+    is_demo: boolean
+  }[]
+  active_listing_count: number
+  data_label: string
+}
+
+export interface MarketWatchAlert {
+  id: number
+  commodity: string
+  market_name: string
+  district: string
+  previous_price_per_kg: number
+  latest_price_per_kg: number
+  avg_7d_price_per_kg: number
+  pct_change: number
+  previous_date: string
+  latest_date: string
+  source: string
+  source_type: string
+  severity: 'CRITICAL' | 'SIGNIFICANT' | 'WATCH'
+  downward_streak: number
+  best_alternative_market: string
+  best_alternative_price_per_kg: number | null
+  matching_buyer_count: number
+  summary_note: string
+  suggested_action: string
+  is_read: boolean
+  is_demo_threshold: boolean
+  evaluated_at: string
+}
+
+export interface MarketWatchPreferences {
+  followed_crops: string[]
+  followed_markets: string[]
+  watch_pct: number
+  significant_pct: number
+  critical_pct: number
+  updated_at?: string
+}
+
+export interface MarketWatchStatus {
+  engine_active: boolean
+  last_evaluated_at: string
+  active_alert_count: number
+  critical_count: number
+  significant_count: number
+  watch_count: number
+  unread_count: number
+  agmarknet_configured: boolean
+  thresholds: { watch_pct: number; significant_pct: number; critical_pct: number }
+  threshold_note: string
 }
 
 export interface MarketRiskSummary {
@@ -309,6 +473,18 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export const api = {
   health: () => request<{ status: string; agmarknet_configured: boolean }>('/api/health'),
   getLocations: () => request<string[]>('/api/locations'),
+  getCommodities: (search?: string, category?: string) => {
+    const qs = new URLSearchParams()
+    if (search) qs.set('search', search)
+    if (category && category !== 'All') qs.set('category', category)
+    const q = qs.toString()
+    return request<CommodityItem[]>(`/api/commodities${q ? `?${q}` : ''}`)
+  },
+  addCommodity: (payload: { name: string; kannada_name: string; category: string }) =>
+    request<CommodityItem>('/api/commodities', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   getMarketPrices: (commodity?: string, district?: string) => {
     const qs = new URLSearchParams()
     if (commodity) qs.set('commodity', commodity)
@@ -316,6 +492,16 @@ export const api = {
     const q = qs.toString()
     return request<MarketPriceRecord[]>(`/api/market-prices${q ? `?${q}` : ''}`)
   },
+  getMarketTrends: (commodity: string, market?: string, days = 30) => {
+    const qs = new URLSearchParams({ commodity, days: String(days) })
+    if (market && market !== 'All Markets') qs.set('market', market)
+    return request<MarketTrendResponse>(`/api/market-prices/trends?${qs.toString()}`)
+  },
+  compareMarketPrices: (commodities: string[], days = 14) =>
+    request<MarketCompareResponse>(
+      `/api/market-prices/compare?commodities=${encodeURIComponent(commodities.join(','))}&days=${days}`
+    ),
+  getDiscovery: () => request<DiscoveryResponse>('/api/discovery'),
   syncAgmarknet: (commodity?: string) =>
     request<{ synced_count: number; message: string }>(
       `/api/market-prices/sync${commodity ? `?commodity=${encodeURIComponent(commodity)}` : ''}`,
@@ -328,6 +514,23 @@ export const api = {
     }),
   getMarketRisk: (commodity: string) =>
     request<MarketRiskResponse>(`/api/market-risk?commodity=${encodeURIComponent(commodity)}`),
+  getMarketWatchAlerts: (unreadOnly = false, commodity?: string) => {
+    const qs = new URLSearchParams({ unread_only: String(unreadOnly) })
+    if (commodity) qs.set('commodity', commodity)
+    return request<MarketWatchAlert[]>(`/api/market-watch/alerts?${qs.toString()}`)
+  },
+  getMarketWatchHistory: () => request<MarketWatchAlert[]>('/api/market-watch/history'),
+  markMarketAlertRead: (id: number) =>
+    request<{ read: boolean }>(`/api/market-watch/alerts/${id}/read`, { method: 'PATCH' }),
+  getMarketWatchPrefs: () => request<MarketWatchPreferences>('/api/market-watch/preferences'),
+  saveMarketWatchPrefs: (prefs: MarketWatchPreferences) =>
+    request<MarketWatchPreferences>('/api/market-watch/preferences', {
+      method: 'POST',
+      body: JSON.stringify(prefs),
+    }),
+  evaluateMarketWatch: () =>
+    request<MarketWatchAlert[]>('/api/market-watch/evaluate', { method: 'POST' }),
+  getMarketWatchStatus: () => request<MarketWatchStatus>('/api/market-watch/status'),
   getBuyers: (commodity?: string) =>
     request<BuyerProfile[]>(`/api/buyers${commodity ? `?commodity=${encodeURIComponent(commodity)}` : ''}`),
   registerBuyer: (payload: CreateBuyerProfilePayload) =>
@@ -377,11 +580,6 @@ export const api = {
     request<NotificationRecord[]>(`/api/notifications${role ? `?role=${role}` : ''}`),
   markNotificationRead: (id: number) =>
     request<{ read: boolean }>(`/api/notifications/${id}/read`, { method: 'PATCH' }),
-  saveLanguagePref: (languageCode: string) =>
-    request<{ saved: boolean }>('/api/preferences/language', {
-      method: 'POST',
-      body: JSON.stringify({ session_key: 'default', language_code: languageCode }),
-    }),
   optimizeRescue: (payload: OptimizeRequest) =>
     request<OptimizeResponse>('/api/rescue/optimize', {
       method: 'POST',

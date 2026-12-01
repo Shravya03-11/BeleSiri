@@ -1,4 +1,4 @@
-import { ArrowRight } from 'lucide-react'
+import { ArrowRight, Leaf } from 'lucide-react'
 import { Bilingual } from './Bilingual'
 import { BrandHeader } from './BrandHeader'
 import { LogoMark } from './LogoMark'
@@ -12,19 +12,29 @@ interface HeroLandingProps {
 export function HeroLanding({ introDone, onSkipIntro, onSelectRole }: HeroLandingProps) {
   return (
     <section className="relative flex min-h-screen flex-col overflow-hidden bg-[#FAF8F2]">
-      {/* High-resolution agricultural background with subtle zoom */}
+      {/* High-resolution agricultural background with slow zoom */}
       <div
         aria-hidden="true"
         className="animate-field-zoom pointer-events-none absolute inset-0 bg-cover bg-center bg-no-repeat"
         style={{ backgroundImage: "url('/hero-field.jpg')" }}
       />
-      {/* Warm ivory & morning sunlight readability scrim */}
+      {/* Warm ivory & sunlight overlays */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#FAF8F2]/88 via-[#FAF8F2]/72 to-[#F2EDE3]/92"
+        className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#FAF8F2]/88 via-[#FAF8F2]/70 to-[#F2EDE3]/92"
+      />
+      <div
+        aria-hidden="true"
+        className="animate-sun-sweep pointer-events-none absolute -top-24 left-1/3 h-80 w-96 rounded-full bg-[#F8DE9C]/45 blur-3xl"
       />
 
-      {/* Top-left standalone sticker logo after landing intro */}
+      {/* Gentle botanical leaf movement */}
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+        <Leaf className="animate-leaf-sway absolute left-[10%] top-[24%] h-5 w-5 text-[#2F6B3F]/28" />
+        <Leaf className="animate-leaf-sway absolute right-[14%] top-[32%] h-4 w-4 text-[#4B8559]/28" />
+      </div>
+
+      {/* Top-left standalone sticker logo after landing animation */}
       {introDone && (
         <div className="animate-page-reveal relative z-20">
           <BrandHeader role="landing" onBackToRoleSelect={() => {}} transparent />
@@ -49,7 +59,7 @@ export function HeroLanding({ introDone, onSkipIntro, onSelectRole }: HeroLandin
             <button
               type="button"
               onClick={onSkipIntro}
-              className="mt-7 inline-flex items-center gap-2 rounded-xl border border-[#C9C1AD] bg-white/90 px-4 py-2 text-xs font-semibold text-[#1B3B24] shadow-xs transition hover:bg-white active:scale-[0.98]"
+              className="mt-7 inline-flex items-center gap-2 rounded-xl border border-[#C9C1AD] bg-white/90 px-4 py-2 text-xs font-semibold text-[#1B3B24] transition hover:bg-white active:scale-[0.98]"
             >
               <Bilingual en="Continue" kn="ಮುಂದುವರಿಸಿ" inline knClassName="text-[#2F6B3F]" />
               <ArrowRight className="h-3.5 w-3.5 text-[#2F6B3F]" />
@@ -65,7 +75,6 @@ export function HeroLanding({ introDone, onSkipIntro, onSelectRole }: HeroLandin
             />
 
             <div className="mt-7 grid gap-6 sm:grid-cols-2">
-              {/* Card 1: Farmer */}
               <button
                 type="button"
                 onClick={() => onSelectRole('farmer')}
@@ -87,8 +96,8 @@ export function HeroLanding({ introDone, onSkipIntro, onSelectRole }: HeroLandin
                   />
                   <div className="mt-2.5">
                     <Bilingual
-                      en="Find suitable buyers and get the best net value for your harvest."
-                      kn="ನಿಮ್ಮ ಬೆಳೆಗೆ ಸೂಕ್ತ ಖರೀದಿದಾರರನ್ನು ಹುಡುಕಿ ಉತ್ತಮ ನಿವ್ವಳ ಬೆಲೆ ಪಡೆಯಿರಿ."
+                      en="Find suitable buyers, track market prices, and maximize your net earnings."
+                      kn="ನಿಮ್ಮ ಬೆಳೆಗೆ ಸೂಕ್ತ ಖರೀದಿದಾರರನ್ನು ಹುಡುಕಿ, ಮಾರುಕಟ್ಟೆ ದರ ನೋಡಿ ಉತ್ತಮ ನಿವ್ವಳ ಆದಾಯ ಪಡೆಯಿರಿ."
                       enClassName="fluid-small text-[#3E5243]"
                       knClassName="text-[11px] text-[#5C7261]"
                     />
@@ -105,7 +114,6 @@ export function HeroLanding({ introDone, onSkipIntro, onSelectRole }: HeroLandin
                 </div>
               </button>
 
-              {/* Card 2: Buyer */}
               <button
                 type="button"
                 onClick={() => onSelectRole('buyer')}
@@ -127,8 +135,8 @@ export function HeroLanding({ introDone, onSkipIntro, onSelectRole }: HeroLandin
                   />
                   <div className="mt-2.5">
                     <Bilingual
-                      en="Discover nearby farm produce and connect directly with growers."
-                      kn="ಹತ್ತಿರದ ತಾಜಾ ಬೆಳೆಗಳನ್ನು ಹುಡುಕಿ ರೈತರೊಂದಿಗೆ ನೇರವಾಗಿ ಸಂಪರ್ಕಿಸಿ."
+                      en="Discover nearby harvests, monitor mandi trends, and procure directly."
+                      kn="ಹತ್ತಿರದ ತಾಜಾ ಬೆಳೆಗಳನ್ನು ಹುಡುಕಿ, ಮಾರುಕಟ್ಟೆ ಪ್ರವೃತ್ತಿ ನೋಡಿ ನೇರವಾಗಿ ಖರೀದಿಸಿ."
                       enClassName="fluid-small text-[#3E5243]"
                       knClassName="text-[11px] text-[#5C7261]"
                     />

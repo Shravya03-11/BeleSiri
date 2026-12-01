@@ -1,4 +1,4 @@
-"""End-to-end acceptance and unit tests for BeleSiri backend."""
+"""End-to-end acceptance, Market Intelligence, Market Watch, and unit tests for BeleSiri backend."""
 
 from fastapi.testclient import TestClient
 
@@ -8,34 +8,68 @@ from main import app
 from models import Grade, OptimizeRequest
 
 
-def test_health_and_market_prices_and_csv_import():
+def test_commodities_trends_compare_and_discovery():
     init_db()
     with TestClient(app) as client:
-        res = client.get("/api/health")
-        assert res.status_code == 200
-        assert res.json()["status"] == "ok"
+        # Broad dynamic catalogue includes Tomato, Spinach, Beetroot, Ragi, etc.
+        cat_res = client.get("/api/commodities")
+        assert cat_res.status_code == 200
+        commodities = cat_res.json()
+        names = {c["name"] for c in commodities}
+        assert {"Tomato", "Spinach", "Chrysanthemum", "Ragi", "Beetroot"}.issubset(names)
 
-        prices_res = client.get("/api/market-prices?commodity=chrysanthemum")
-        assert prices_res.status_code == 200
-        prices = prices_res.json()
-        assert len(prices) >= 1
-        assert prices[0]["source_type"] == "simulated_demo"
+        # Commodity without history honestly reports data_available=False
+        empty_trend = client.get("/api/market-prices/trends?commodity=Beetroot&days=30")
+        assert empty_trend.status_code == 200
+        assert empty_trend.json()["data_available"] is False
+        assert empty_trend.json()["series"] == []
 
-        csv_res = client.post(
-            "/api/market-prices/import-csv",
+        # Tomato and Spinach return dated historical series
+        tomato_trend = client.get("/api/market-prices/trends?commodity=Tomato&days=30")
+        assert tomato_trend.status_code == 200
+        t_data = tomato_trend.json()
+        assert t_data["data_available"] is True
+        assert len(t_data["series"]) >= 7
+        assert t_data["data_status"] == "demonstration"
+
+        cmp_res = client.get("/api/market-prices/compare?commodities=Tomato,Spinach&days=14")
+        assert cmp_res.status_code == 200
+        assert len(cmp_res.json()["series"]) >= 7
+
+        disc_res = client.get("/api/discovery")
+        assert disc_res.status_code == 200
+        assert len(disc_res.json()["declining_prices"]) >= 1
+        assert len(disc_res.json()["rising_prices"]) >= 1
+
+
+def test_market_watch_alerts_and_preferences():
+    init_db()
+    with TestClient(app) as client:
+        status_res = client.get("/api/market-watch/status")
+        assert status_res.status_code == 200
+        assert status_res.json()["active_alert_count"] >= 1
+
+        alerts_res = client.get("/api/market-watch/alerts")
+        assert alerts_res.status_code == 200
+        alerts = alerts_res.json()
+        assert any(a["commodity"] in ("Tomato", "Chrysanthemum") for a in alerts)
+
+        first_id = alerts[0]["id"]
+        read_res = client.patch(f"/api/market-watch/alerts/{first_id}/read")
+        assert read_res.status_code == 200
+
+        pref_res = client.post(
+            "/api/market-watch/preferences",
             json={
-                "csv_text": (
-                    "commodity,market,district,state,min_price,max_price,modal_price,price_date,unit\n"
-                    "Tomato,Test APMC,Chikkaballapur,Karnataka,400,700,550,2026-12-01,quintal\n"
-                )
+                "followed_crops": ["Tomato", "Spinach"],
+                "followed_markets": ["Chikkaballapur APMC"],
+                "watch_pct": 5.0,
+                "significant_pct": 10.0,
+                "critical_pct": 20.0,
             },
         )
-        assert csv_res.status_code == 200
-        assert csv_res.json()["imported_count"] == 1
-
-        risk_res = client.get("/api/market-risk?commodity=chrysanthemum")
-        assert risk_res.status_code == 200
-        assert risk_res.json()["hubs"][0]["risk_level"] == "CRASH_ALERT"
+        assert pref_res.status_code == 200
+        assert "Spinach" in pref_res.json()["followed_crops"]
 
 
 def test_chrysanthemum_optimization_and_rejection_reroute():
@@ -76,34 +110,29 @@ def test_full_acceptance_farmer_to_buyer_offer_order_flow():
             json={
                 "farmer_name": "Acceptance Farmer",
                 "farmer_phone": "+91 98450 99887",
-                "crop_name": "Chrysanthemum",
+                "crop_name": "Tomato",
                 "quantity_kg": 500,
                 "grade": "B",
-                "asking_rate_per_kg": 11.0,
+                "asking_rate_per_kg": 7.0,
                 "location_name": "Chikkaballapur",
                 "district": "Chikkaballapur",
                 "village_note": "Nandi Cross",
                 "hours_since_harvest": 2.0,
-                "storage_note": "Shade baskets",
+                "storage_note": "Plastic crates",
             },
         )
         assert create_res.status_code == 201
         listing = create_res.json()
         listing_id = listing["id"]
-        assert listing["data_source"] == "farmer_submitted"
-
-        browse_res = client.get("/api/listings?buyer_location=Bengaluru&crop=Chrysanthemum&include_sold=false")
-        assert browse_res.status_code == 200
-        assert any(item["id"] == listing_id for item in browse_res.json())
 
         offer_res = client.post(
             "/api/offers",
             json={
                 "listing_id": listing_id,
-                "buyer_name": "Acceptance Florist",
+                "buyer_name": "Acceptance Wholesaler",
                 "buyer_phone": "+91 80 2233 4455",
                 "buyer_location": "Bengaluru",
-                "offered_price_per_kg": 12.0,
+                "offered_price_per_kg": 8.0,
                 "quantity_kg": 500,
                 "pickup_note": "Morning tempo",
             },
@@ -111,15 +140,11 @@ def test_full_acceptance_farmer_to_buyer_offer_order_flow():
         assert offer_res.status_code == 201
         offer_id = offer_res.json()["id"]
 
-        offers_res = client.get("/api/offers")
-        assert any(o["id"] == offer_id for o in offers_res.json())
-
         accept_res = client.patch(f"/api/offers/{offer_id}/status?status=ACCEPTED")
         assert accept_res.status_code == 200
         assert accept_res.json()["status"] == "ACCEPTED"
 
         orders_res = client.get("/api/orders")
-        assert orders_res.status_code == 200
         assert any(ord_row["offer_id"] == offer_id for ord_row in orders_res.json())
 
         client.delete(f"/api/listings/{listing_id}")

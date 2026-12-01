@@ -1,17 +1,8 @@
-"""Pydantic v2 schemas for BeleSiri full-stack API."""
+"""Pydantic v2 schemas for BeleSiri full-stack API & Market Intelligence."""
 
 from enum import Enum
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
-
-
-class Commodity(str, Enum):
-    CHRYSANTHEMUM = "chrysanthemum"
-    TOMATO = "tomato"
-    ONION = "onion"
-    POTATO = "potato"
-    MARIGOLD = "marigold"
-    JASMINE = "jasmine"
 
 
 class Grade(str, Enum):
@@ -24,6 +15,27 @@ class RiskLevel(str, Enum):
     NORMAL = "NORMAL"
     ELEVATED_RISK = "ELEVATED_RISK"
     CRASH_ALERT = "CRASH_ALERT"
+
+
+class CommodityCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=60)
+    kannada_name: str = Field(default="", max_length=80)
+    category: str = Field(min_length=2, max_length=40)
+    default_unit: str = Field(default="₹/kg", max_length=20)
+
+
+class CommodityOut(BaseModel):
+    id: int
+    name: str
+    kannada_name: str
+    category: str
+    default_unit: str
+    has_market_data: bool
+    latest_modal_price_per_kg: Optional[float] = None
+    latest_market_name: Optional[str] = None
+    latest_change_pct: Optional[float] = None
+    latest_trend: Optional[str] = None
+    source_type: Optional[str] = None
 
 
 class FarmerCreate(BaseModel):
@@ -90,6 +102,46 @@ class MarketPriceOut(BaseModel):
     last_updated: str
 
 
+class PriceHistoryPoint(BaseModel):
+    price_date: str
+    market_name: str
+    district: str
+    min_price_per_kg: float
+    max_price_per_kg: float
+    modal_price_per_kg: float
+    arrivals_tons: float
+    source: str
+    source_type: str
+    is_delayed: bool
+
+
+class MarketTrendResponse(BaseModel):
+    commodity: str
+    market_name: str
+    days: int
+    data_available: bool
+    unit: str
+    data_status: str
+    source: str
+    last_updated: str
+    latest_modal: Optional[float] = None
+    previous_modal: Optional[float] = None
+    avg_period: Optional[float] = None
+    change_pct: Optional[float] = None
+    trend_direction: str
+    available_markets: List[str]
+    series: List[PriceHistoryPoint]
+
+
+class MarketCompareResponse(BaseModel):
+    commodities: List[str]
+    days: int
+    unit: str
+    data_status: str
+    series: List[Dict[str, Any]]
+    market_comparison: List[Dict[str, Any]]
+
+
 class MarketRiskSummary(BaseModel):
     hub_name: str
     district: str
@@ -122,6 +174,56 @@ class MarketRiskResponse(BaseModel):
 
 class MarketCsvImportRequest(BaseModel):
     csv_text: str = Field(min_length=10)
+
+
+class MarketWatchAlertOut(BaseModel):
+    id: int
+    commodity: str
+    market_name: str
+    district: str
+    previous_price_per_kg: float
+    latest_price_per_kg: float
+    avg_7d_price_per_kg: float
+    pct_change: float
+    previous_date: str
+    latest_date: str
+    source: str
+    source_type: str
+    severity: str
+    downward_streak: int
+    best_alternative_market: str
+    best_alternative_price_per_kg: Optional[float] = None
+    matching_buyer_count: int
+    summary_note: str
+    suggested_action: str
+    is_read: bool
+    is_demo_threshold: bool
+    evaluated_at: str
+
+
+class MarketWatchPreferencesIn(BaseModel):
+    followed_crops: List[str] = Field(default_factory=list)
+    followed_markets: List[str] = Field(default_factory=list)
+    watch_pct: float = Field(ge=1.0, le=50.0, default=5.0)
+    significant_pct: float = Field(ge=2.0, le=60.0, default=10.0)
+    critical_pct: float = Field(ge=5.0, le=80.0, default=20.0)
+
+
+class MarketWatchPreferencesOut(MarketWatchPreferencesIn):
+    updated_at: str
+
+
+class MarketWatchStatusOut(BaseModel):
+    engine_active: bool
+    last_evaluated_at: str
+    active_alert_count: int
+    critical_count: int
+    significant_count: int
+    watch_count: int
+    unread_count: int
+    agmarknet_configured: bool
+    thresholds: Dict[str, float]
+    threshold_note: str
 
 
 class OptimizeRequest(BaseModel):

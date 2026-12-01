@@ -1,8 +1,9 @@
-"""FastAPI backend for BeleSiri agricultural surplus management & redistribution platform."""
+"""FastAPI backend for BeleSiri agricultural surplus management, Market Intelligence & Market Watch."""
 
 import os
 from contextlib import asynccontextmanager
-from typing import List, Optional
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -11,22 +12,30 @@ from db import (
     ORIGIN_HUBS,
     fetch_buyer_requirements,
     fetch_buyers,
+    fetch_commodities,
     fetch_farmer_listings,
     fetch_farmers,
     fetch_impact_summary,
+    fetch_market_alerts,
     fetch_market_prices,
     fetch_notifications,
     fetch_offers,
     fetch_orders,
+    fetch_price_history,
     get_language_preference,
+    get_market_watch_preferences,
     init_db,
     insert_buyer,
     insert_buyer_requirement,
+    insert_commodity,
     insert_farmer,
     insert_farmer_listing,
     insert_offer,
+    mark_market_alert_read,
     mark_notification_read,
     remove_farmer_listing,
+    run_and_store_market_watch,
+    save_market_watch_preferences,
     set_language_preference,
     set_listing_status,
     set_offer_status,
@@ -47,6 +56,8 @@ from models import (
     BuyerOut,
     BuyerRequirementCreate,
     BuyerRequirementOut,
+    CommodityCreate,
+    CommodityOut,
     FarmerCreate,
     FarmerListingCreate,
     FarmerListingOut,
@@ -54,9 +65,15 @@ from models import (
     Grade,
     ImpactMetrics,
     LanguagePreferenceIn,
+    MarketCompareResponse,
     MarketCsvImportRequest,
     MarketPriceOut,
     MarketRiskResponse,
+    MarketTrendResponse,
+    MarketWatchAlertOut,
+    MarketWatchPreferencesIn,
+    MarketWatchPreferencesOut,
+    MarketWatchStatusOut,
     MatchedListingOut,
     NotificationOut,
     OfferCreate,
@@ -64,6 +81,7 @@ from models import (
     OptimizeRequest,
     OptimizeResponse,
     OrderOut,
+    PriceHistoryPoint,
 )
 
 
@@ -75,8 +93,8 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(
     title="BeleSiri API",
-    version="1.0.0",
-    description="Intelligent Agricultural Surplus Management & Redistribution Platform",
+    version="1.2.0",
+    description="BeleSiri Agricultural Market Intelligence, Crash Watch & Surplus Rescue API",
     lifespan=lifespan,
 )
 
@@ -100,7 +118,7 @@ def health_check():
     return {
         "status": "ok",
         "service": "belesiri-api",
-        "version": "1.0.0",
+        "version": "1.2.0",
         "agmarknet_configured": bool(os.getenv("DATA_GOV_API_KEY", "").strip()),
     }
 
@@ -110,7 +128,23 @@ def get_locations():
     return list(ORIGIN_HUBS.keys())
 
 
-# --- Market Prices & Risk ---
+# --- Dynamic Commodity Catalogue ---
+
+
+@app.get("/api/commodities", response_model=List[CommodityOut])
+def get_commodities(
+    search: Optional[str] = Query(default=None),
+    category: Optional[str] = Query(default=None),
+):
+    return [CommodityOut(**c) for c in fetch_commodities(search=search, category=category)]
+
+
+@app.post("/api/commodities", response_model=CommodityOut, status_code=201)
+def create_commodity(payload: CommodityCreate):
+    return CommodityOut(**insert_commodity(payload.model_dump()))
+
+
+# --- Market Prices, Trends, Comparison & Discovery ---
 
 
 @app.get("/api/market-prices", response_model=List[MarketPriceOut])
@@ -150,10 +184,143 @@ def get_market_prices(
     return out
 
 
+@app.get("/api/market-prices/trends", response_model=MarketTrendResponse)
+def get_market_price_trends(
+    commodity: str = Query(default="Tomato"),
+    market: Optional[str] = Query(default=None),
+    days: int = Query(default=30, ge=1, le=365),
+):
+    norm_comm = normalize_commodity(commodity)
+    all_for_comm = fetch_price_history(commodity=norm_comm, days=365)
+    available_markets = sorted({r["market_name"] for r in all_for_comm})
+
+    chosen_market = market if (market and market in available_markets) else (available_markets[0] if available_markets else "All Markets")
+    filtered = fetch_price_history(
+        commodity=norm_comm,
+        market_name=None if chosen_market == "All Markets" else chosen_market,
+        days=days,
+    )
+
+    if not filtered:
+        return MarketTrendResponse(
+            commodity=norm_comm,
+            market_name=chosen_market,
+            days=days,
+            data_available=False,
+            unit="₹/kg",
+            data_status="unavailable",
+            source="No verified or demonstration records found",
+            last_updated=datetime.now(timezone.utc).isoformat(),
+            trend_direction="UNAVAILABLE",
+            available_markets=available_markets,
+            series=[],
+        )
+
+    latest = filtered[-1]
+    first = filtered[0]
+    prev = filtered[-2] if len(filtered) >= 2 else first
+    latest_modal = float(latest["modal_price_per_kg"])
+    prev_modal = float(prev["modal_price_per_kg"])
+    base_modal = float(first["modal_price_per_kg"])
+    avg_period = round(sum(float(r["modal_price_per_kg"]) for r in filtered) / len(filtered), 2)
+    change_pct = round(((latest_modal - base_modal) / base_modal) * 100.0, 1) if base_modal > 0 else 0.0
+    trend_dir = "DOWN" if change_pct <= -4 else "UP" if change_pct >= 4 else "STABLE"
+
+    source_type = latest["source_type"]
+    data_status = (
+        "live"
+        if source_type == "verified_agmarknet" and not latest.get("is_delayed")
+        else "delayed"
+        if latest.get("is_delayed")
+        else "csv_import"
+        if source_type == "csv_import"
+        else "demonstration"
+    )
+
+    return MarketTrendResponse(
+        commodity=norm_comm,
+        market_name=chosen_market,
+        days=days,
+        data_available=True,
+        unit="₹/kg",
+        data_status=data_status,
+        source=latest["source"],
+        last_updated=latest["last_updated"],
+        latest_modal=latest_modal,
+        previous_modal=prev_modal,
+        avg_period=avg_period,
+        change_pct=change_pct,
+        trend_direction=trend_dir,
+        available_markets=available_markets,
+        series=[
+            PriceHistoryPoint(
+                price_date=r["price_date"],
+                market_name=r["market_name"],
+                district=r["district"],
+                min_price_per_kg=r["min_price_per_kg"],
+                max_price_per_kg=r["max_price_per_kg"],
+                modal_price_per_kg=r["modal_price_per_kg"],
+                arrivals_tons=r["arrivals_tons"],
+                source=r["source"],
+                source_type=r["source_type"],
+                is_delayed=bool(r.get("is_delayed", 0)),
+            )
+            for r in filtered
+        ],
+    )
+
+
+@app.get("/api/market-prices/compare", response_model=MarketCompareResponse)
+def compare_market_prices(
+    commodities: str = Query(default="Tomato,Spinach"),
+    days: int = Query(default=14, ge=1, le=365),
+):
+    comm_list = [normalize_commodity(c) for c in commodities.split(",") if c.strip()][:4]
+    date_map: Dict[str, Dict[str, Any]] = {}
+    market_bars: List[Dict[str, Any]] = []
+
+    for comm in comm_list:
+        hist = fetch_price_history(commodity=comm, days=days)
+        # Average across markets by date for clean commodity-vs-commodity comparison
+        by_date: Dict[str, List[float]] = {}
+        latest_by_mkt: Dict[str, Dict[str, Any]] = {}
+        for row in hist:
+            by_date.setdefault(row["price_date"], []).append(float(row["modal_price_per_kg"]))
+            latest_by_mkt[row["market_name"]] = row
+
+        for p_date, vals in by_date.items():
+            entry = date_map.setdefault(p_date, {"price_date": p_date})
+            entry[comm] = round(sum(vals) / len(vals), 2)
+
+        for mkt_name, row in latest_by_mkt.items():
+            market_bars.append(
+                {
+                    "commodity": comm,
+                    "market_name": mkt_name,
+                    "district": row["district"],
+                    "modal_price_per_kg": row["modal_price_per_kg"],
+                    "arrivals_tons": row["arrivals_tons"],
+                    "source_type": row["source_type"],
+                }
+            )
+
+    series = [date_map[k] for k in sorted(date_map.keys())]
+    return MarketCompareResponse(
+        commodities=comm_list,
+        days=days,
+        unit="₹/kg",
+        data_status="demonstration",
+        series=series,
+        market_comparison=market_bars,
+    )
+
+
 @app.post("/api/market-prices/sync")
 def sync_agmarknet(commodity: Optional[str] = Query(default=None)):
     records, message = fetch_agmarknet_records(commodity=commodity)
     inserted = upsert_market_prices(records) if records else 0
+    if inserted > 0:
+        run_and_store_market_watch()
     return {"synced_count": inserted, "message": message}
 
 
@@ -163,6 +330,7 @@ def import_market_csv(payload: MarketCsvImportRequest):
     if not rows:
         raise HTTPException(status_code=400, detail="No valid market price rows found in CSV.")
     count = upsert_market_prices(rows)
+    run_and_store_market_watch()
     return {"imported_count": count, "source_type": "csv_import"}
 
 
@@ -178,7 +346,169 @@ def get_market_risk(commodity: str = Query(default="chrysanthemum")):
     )
 
 
-# --- Farmers & Buyers ---
+@app.get("/api/discovery")
+def get_agricultural_discovery():
+    """Return agricultural market discovery insights strictly from stored records."""
+    prices = fetch_market_prices()
+    buyers = fetch_buyers()
+    listings = fetch_farmer_listings(include_sold=False)
+
+    enriched = []
+    for p in prices:
+        modal = float(p["modal_price_per_kg"])
+        prev = float(p["prev_modal_price_per_kg"] or modal)
+        chg = round(((modal - prev) / prev) * 100.0, 1) if prev > 0 else 0.0
+        avg_arr = float(p["avg_arrivals_tons"] or 0.0)
+        arr = float(p["arrivals_tons"] or 0.0)
+        arr_ratio = round(arr / avg_arr, 2) if avg_arr > 0 else 1.0
+        enriched.append(
+            {
+                "commodity": p["commodity"],
+                "market_name": p["market_name"],
+                "district": p["district"],
+                "modal_price_per_kg": modal,
+                "change_pct": chg,
+                "arrivals_tons": arr,
+                "arrival_ratio": arr_ratio,
+                "source_type": p["source_type"],
+                "price_date": p["price_date"],
+            }
+        )
+
+    declining = sorted([x for x in enriched if x["change_pct"] < 0], key=lambda x: x["change_pct"])[:6]
+    rising = sorted([x for x in enriched if x["change_pct"] > 0], key=lambda x: -x["change_pct"])[:6]
+    high_arrivals = sorted([x for x in enriched if x["arrival_ratio"] >= 1.15], key=lambda x: -x["arrival_ratio"])[:6]
+
+    # Better alternative markets (largest price spread across markets for same commodity)
+    by_comm: Dict[str, List[Dict[str, Any]]] = {}
+    for item in enriched:
+        by_comm.setdefault(item["commodity"], []).append(item)
+
+    better_markets = []
+    for comm, rows in by_comm.items():
+        if len(rows) >= 2:
+            rows_sorted = sorted(rows, key=lambda r: r["modal_price_per_kg"])
+            low, high = rows_sorted[0], rows_sorted[-1]
+            if high["modal_price_per_kg"] > low["modal_price_per_kg"]:
+                better_markets.append(
+                    {
+                        "commodity": comm,
+                        "low_market": low["market_name"],
+                        "low_price": low["modal_price_per_kg"],
+                        "best_market": high["market_name"],
+                        "best_price": high["modal_price_per_kg"],
+                        "spread_per_kg": round(high["modal_price_per_kg"] - low["modal_price_per_kg"], 2),
+                    }
+                )
+    better_markets.sort(key=lambda x: -x["spread_per_kg"])
+
+    buyer_opportunities = [
+        {
+            "buyer_name": b["name"],
+            "buyer_type": b["buyer_type"],
+            "hub_name": b["hub_name"],
+            "commodity": b["commodity"].title(),
+            "offer_price_per_kg": b["offer_price_per_kg"],
+            "available_capacity_kg": b["available_capacity_kg"],
+            "is_demo": bool(b.get("is_demo", 1)),
+        }
+        for b in buyers[:8]
+    ]
+
+    return {
+        "popular_commodities": enriched[:8],
+        "declining_prices": declining,
+        "rising_prices": rising,
+        "high_arrivals": high_arrivals,
+        "better_markets": better_markets[:6],
+        "buyer_opportunities": buyer_opportunities,
+        "active_listing_count": len(listings),
+        "data_label": "Demonstration Market Records (Simulated unless synced via AGMARKNET/CSV)",
+    }
+
+
+# --- BeleSiri Market Watch ---
+
+
+@app.get("/api/market-watch/alerts", response_model=List[MarketWatchAlertOut])
+def get_market_watch_alerts(
+    unread_only: bool = Query(default=False),
+    commodity: Optional[str] = Query(default=None),
+):
+    rows = fetch_market_alerts(include_read=not unread_only, commodity=commodity)
+    return [
+        MarketWatchAlertOut(
+            **{**r, "is_read": bool(r["is_read"]), "is_demo_threshold": bool(r["is_demo_threshold"])}
+        )
+        for r in rows
+    ]
+
+
+@app.get("/api/market-watch/history", response_model=List[MarketWatchAlertOut])
+def get_market_watch_history():
+    rows = fetch_market_alerts(include_read=True)
+    return [
+        MarketWatchAlertOut(
+            **{**r, "is_read": bool(r["is_read"]), "is_demo_threshold": bool(r["is_demo_threshold"])}
+        )
+        for r in rows
+    ]
+
+
+@app.patch("/api/market-watch/alerts/{alert_id}/read")
+def read_market_watch_alert(alert_id: int):
+    if not mark_market_alert_read(alert_id):
+        raise HTTPException(status_code=404, detail="Alert not found")
+    return {"read": True, "id": alert_id}
+
+
+@app.get("/api/market-watch/preferences", response_model=MarketWatchPreferencesOut)
+def read_market_watch_prefs():
+    return MarketWatchPreferencesOut(**get_market_watch_preferences("default"))
+
+
+@app.post("/api/market-watch/preferences", response_model=MarketWatchPreferencesOut)
+def update_market_watch_prefs(payload: MarketWatchPreferencesIn):
+    saved = save_market_watch_preferences(payload.model_dump(), "default")
+    run_and_store_market_watch()
+    return MarketWatchPreferencesOut(**saved)
+
+
+@app.post("/api/market-watch/evaluate", response_model=List[MarketWatchAlertOut])
+def evaluate_market_watch():
+    rows = run_and_store_market_watch()
+    return [
+        MarketWatchAlertOut(
+            **{**r, "is_read": bool(r["is_read"]), "is_demo_threshold": bool(r["is_demo_threshold"])}
+        )
+        for r in rows
+    ]
+
+
+@app.get("/api/market-watch/status", response_model=MarketWatchStatusOut)
+def get_market_watch_status():
+    alerts = fetch_market_alerts(include_read=True)
+    prefs = get_market_watch_preferences("default")
+    last_eval = alerts[0]["evaluated_at"] if alerts else datetime.now(timezone.utc).isoformat()
+    return MarketWatchStatusOut(
+        engine_active=True,
+        last_evaluated_at=last_eval,
+        active_alert_count=len(alerts),
+        critical_count=sum(1 for a in alerts if a["severity"] == "CRITICAL"),
+        significant_count=sum(1 for a in alerts if a["severity"] == "SIGNIFICANT"),
+        watch_count=sum(1 for a in alerts if a["severity"] == "WATCH"),
+        unread_count=sum(1 for a in alerts if not a["is_read"]),
+        agmarknet_configured=bool(os.getenv("DATA_GOV_API_KEY", "").strip()),
+        thresholds={
+            "watch_pct": float(prefs["watch_pct"]),
+            "significant_pct": float(prefs["significant_pct"]),
+            "critical_pct": float(prefs["critical_pct"]),
+        },
+        threshold_note="Configurable demonstration thresholds — not official government classifications.",
+    )
+
+
+# --- Farmers, Buyers, Listings, Matching, Offers, Orders ---
 
 
 @app.get("/api/farmers", response_model=List[FarmerOut])
@@ -237,18 +567,11 @@ def register_buyer(payload: BuyerCreate):
     )
 
 
-# --- Produce Listings ---
-
-
-def _to_listing_out(
-    row: dict, buyer_coords: Optional[dict] = None
-) -> FarmerListingOut:
+def _to_listing_out(row: dict, buyer_coords: Optional[dict] = None) -> FarmerListingOut:
     dist_km: Optional[float] = None
     travel_hours: Optional[float] = None
     if buyer_coords:
-        dist_km = haversine_road_km(
-            buyer_coords["lat"], buyer_coords["lng"], row["lat"], row["lng"]
-        )
+        dist_km = haversine_road_km(buyer_coords["lat"], buyer_coords["lng"], row["lat"], row["lng"])
         travel_hours = round(dist_km / AVG_SPEED_KMH, 1)
     is_demo = bool(row["is_demo"])
     return FarmerListingOut(
@@ -337,8 +660,6 @@ def delete_listing(listing_id: int):
     return {"deleted": True, "id": listing_id}
 
 
-# --- Buyer Demand & Matching ---
-
 GRADE_RANK = {"A": 3, "B": 2, "C": 1}
 
 
@@ -412,9 +733,7 @@ def get_requirement_matches():
             if float(lot["asking_rate_per_kg"]) > float(req["max_price_per_kg"]):
                 continue
 
-            dist_km = haversine_road_km(
-                req_coords["lat"], req_coords["lng"], lot["lat"], lot["lng"]
-            )
+            dist_km = haversine_road_km(req_coords["lat"], req_coords["lng"], lot["lat"], lot["lng"])
             qty = min(float(lot["quantity_kg"]), float(req["required_quantity_kg"]))
             est_transport = round(BASE_DISPATCH_FEE_INR + (dist_km * TRANSPORT_RATE_PER_KM_INR), 2)
             gross = round(qty * float(lot["asking_rate_per_kg"]), 2)
@@ -462,9 +781,6 @@ def rescue_reroute(req: OptimizeRequest):
     comm_key = normalize_commodity(req.commodity).lower()
     buyers = fetch_buyers(comm_key)
     return optimize_rescue(req, buyers)
-
-
-# --- Offers, Orders, Notifications & Preferences ---
 
 
 @app.get("/api/offers", response_model=List[OfferOut])

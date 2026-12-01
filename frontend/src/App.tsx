@@ -1,12 +1,34 @@
 import { useEffect, useState } from 'react'
-import { BrandHeader, type UserRole } from './components/BrandHeader'
+import { api } from './api/client'
+import { BrandHeader, type ActiveView, type UserRole } from './components/BrandHeader'
 import { BuyerPortal } from './components/BuyerPortal'
 import { FarmerPortal } from './components/FarmerPortal'
 import { HeroLanding } from './components/HeroLanding'
+import { MarketIntelligence } from './components/MarketIntelligence'
+import { MarketWatch } from './components/MarketWatch'
 
 export function App() {
   const [role, setRole] = useState<UserRole>('landing')
+  const [activeView, setActiveView] = useState<ActiveView>('portal')
   const [introDone, setIntroDone] = useState(false)
+  const [unreadAlerts, setUnreadAlerts] = useState(0)
+  const [intelCommodity, setIntelCommodity] = useState('Tomato')
+  const [farmerShortcut, setFarmerShortcut] = useState<{
+    commodity: string
+    hub?: string
+    nonce: number
+  } | null>(null)
+
+  const refreshAlertBadge = () => {
+    api
+      .getMarketWatchStatus()
+      .then((s) => setUnreadAlerts(s.unread_count))
+      .catch(() => {})
+  }
+
+  useEffect(() => {
+    refreshAlertBadge()
+  }, [])
 
   useEffect(() => {
     if (introDone) return
@@ -16,13 +38,28 @@ export function App() {
     return () => window.clearTimeout(timer)
   }, [introDone])
 
+  const openBuyersForCrop = (commodity: string, hub?: string) => {
+    setRole('farmer')
+    setActiveView('portal')
+    setFarmerShortcut({ commodity, hub, nonce: Date.now() })
+  }
+
+  const openMarketIntel = (commodity?: string) => {
+    if (commodity) setIntelCommodity(commodity)
+    setActiveView('intelligence')
+  }
+
   return (
     <div className="min-h-screen bg-[#FAF8F2] text-[#1B3B24]">
       {role !== 'landing' && (
         <BrandHeader
           role={role}
+          activeView={activeView}
+          onSelectView={setActiveView}
+          unreadAlertCount={unreadAlerts}
           onBackToRoleSelect={() => {
             setRole('landing')
+            setActiveView('portal')
             setIntroDone(true)
           }}
         />
@@ -35,13 +72,35 @@ export function App() {
           onSelectRole={(selectedRole) => {
             setIntroDone(true)
             setRole(selectedRole)
+            setActiveView('portal')
+            refreshAlertBadge()
           }}
         />
       )}
 
-      {role === 'farmer' && <FarmerPortal />}
+      {role !== 'landing' && activeView === 'intelligence' && (
+        <MarketIntelligence
+          initialCommodity={intelCommodity}
+          onFindBuyersForCrop={(comm) => openBuyersForCrop(comm)}
+        />
+      )}
 
-      {role === 'buyer' && <BuyerPortal />}
+      {role !== 'landing' && activeView === 'market-watch' && (
+        <MarketWatch
+          onRescueCrop={(comm, hub) => openBuyersForCrop(comm, hub)}
+          onAlertsUpdated={refreshAlertBadge}
+        />
+      )}
+
+      {role === 'farmer' && activeView === 'portal' && (
+        <FarmerPortal
+          shortcut={farmerShortcut}
+          onOpenMarketIntelligence={openMarketIntel}
+          onOpenMarketWatch={() => setActiveView('market-watch')}
+        />
+      )}
+
+      {role === 'buyer' && activeView === 'portal' && <BuyerPortal />}
     </div>
   )
 }

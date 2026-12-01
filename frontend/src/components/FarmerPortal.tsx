@@ -30,6 +30,7 @@ import {
   type ImpactMetrics,
   type MarketPriceRecord,
   type MarketRiskSummary,
+  type MarketWatchAlert,
   type MatchedListing,
   type NotificationRecord,
   type OfferRecord,
@@ -51,9 +52,20 @@ const CROP_PRESETS = [
   { value: 'Potato', en: 'Potatoes', kn: 'ಆಲೂಗಡ್ಡೆ', icon: Leaf },
 ]
 
-export function FarmerPortal() {
+interface FarmerPortalProps {
+  shortcut?: { commodity: string; hub?: string; nonce: number } | null
+  onOpenMarketIntelligence?: (commodity?: string) => void
+  onOpenMarketWatch?: () => void
+}
+
+export function FarmerPortal({
+  shortcut,
+  onOpenMarketIntelligence,
+  onOpenMarketWatch,
+}: FarmerPortalProps) {
   const [activeTab, setActiveTab] = useState<FarmerTab>('home')
   const [listingFilter, setListingFilter] = useState<ListingFilter>('all')
+  const [watchAlerts, setWatchAlerts] = useState<MarketWatchAlert[]>([])
 
   const [locations, setLocations] = useState<string[]>([
     'Chikkaballapur',
@@ -99,7 +111,7 @@ export function FarmerPortal() {
 
   const refreshAll = async () => {
     try {
-      const [locs, lotRows, offerRows, orderRows, matchRows, notifRows, impactData] =
+      const [locs, lotRows, offerRows, orderRows, matchRows, notifRows, impactData, alertRows] =
         await Promise.all([
           api.getLocations(),
           api.getListings({ includeSold: true }),
@@ -108,6 +120,7 @@ export function FarmerPortal() {
           api.getMatches(),
           api.getNotifications('farmer'),
           api.getImpact(),
+          api.getMarketWatchAlerts(false),
         ])
       if (locs.length > 0) setLocations(locs)
       setListings(lotRows)
@@ -116,6 +129,7 @@ export function FarmerPortal() {
       setMatches(matchRows)
       setNotifications(notifRows)
       setImpact(impactData)
+      setWatchAlerts(alertRows)
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to reach BeleSiri server')
     }
@@ -124,6 +138,17 @@ export function FarmerPortal() {
   useEffect(() => {
     void refreshAll()
   }, [])
+
+  useEffect(() => {
+    if (!shortcut) return
+    setCropName(shortcut.commodity)
+    if (shortcut.hub && locations.includes(shortcut.hub)) {
+      setLocationName(shortcut.hub)
+    }
+    setRejectedBuyerIds([])
+    setExtraDelayHours(0)
+    setActiveTab('find')
+  }, [shortcut?.nonce])
 
   const runBuyerMatch = async (
     commodity: string,
@@ -323,7 +348,8 @@ export function FarmerPortal() {
   const unreadNotifs = notifications.filter((n) => !n.is_read).length
 
   return (
-    <main className="animate-page-reveal mx-auto max-w-4xl px-4 pb-24 pt-5 sm:px-6 sm:pt-7">
+    <div className="bg-agri-farmer min-h-[calc(100vh-64px)]">
+      <main className="animate-page-reveal mx-auto max-w-4xl px-4 pb-24 pt-5 sm:px-6 sm:pt-7">
       {/* Top Bar: Home button + Portal Tag + Notifications */}
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
@@ -409,10 +435,88 @@ export function FarmerPortal() {
         </div>
       )}
 
-      {/* FARMER HOME SCREEN: 4 Large Touch-Friendly Bilingual Tiles */}
+      {/* FARMER HOME SCREEN: Market Watch Top Alerts + 4 Bilingual Tiles */}
       {activeTab === 'home' && (
         <div className="space-y-6">
-          <section className="rounded-2xl border border-[#DCE5DA] bg-white p-6 shadow-xs">
+          {watchAlerts.length > 0 && (
+            <section className="rounded-2xl border border-[#E4BFB8] bg-[#FDF5F3]/95 p-4 shadow-xs sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="relative flex h-2.5 w-2.5">
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#C85343] opacity-75" />
+                    <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-[#9A3F32]" />
+                  </span>
+                  <Bilingual
+                    en="BeleSiri Market Watch — Active Price Drop Alerts"
+                    kn="ಬೆಳೆಸಿರಿ ಮಾರ್ಕೆಟ್ ವಾಚ್ — ಪ್ರಮುಖ ಬೆಲೆ ಕುಸಿತ ಎಚ್ಚರಿಕೆಗಳು"
+                    enClassName="text-xs font-bold uppercase tracking-wide text-[#9A3F32]"
+                    knClassName="text-[11px] font-medium text-[#8B382E]"
+                  />
+                </div>
+
+                {onOpenMarketWatch && (
+                  <button
+                    type="button"
+                    onClick={onOpenMarketWatch}
+                    className="rounded-lg border border-[#D9ABA3] bg-white px-3 py-1 text-[11px] font-semibold text-[#8B382E] hover:bg-[#FAF0EE]"
+                  >
+                    View All Alerts ({watchAlerts.length})
+                  </button>
+                )}
+              </div>
+
+              <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
+                {watchAlerts.slice(0, 2).map((alert) => (
+                  <div
+                    key={alert.id}
+                    className="flex flex-col justify-between rounded-xl border border-[#EAD0CA] bg-white p-3.5 text-xs"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-[#1B3B24]">
+                          {alert.commodity} · {alert.market_name}
+                        </span>
+                        <span className="rounded-md bg-[#9A3F32] px-2 py-0.5 text-[10px] font-bold text-white">
+                          {alert.pct_change}%
+                        </span>
+                      </div>
+                      <div className="mt-1 text-[11px] text-[#4A5E4F]">
+                        ₹{alert.previous_price_per_kg}/kg ({alert.previous_date}) →{' '}
+                        <strong className="text-[#9A3F32]">
+                          ₹{alert.latest_price_per_kg}/kg
+                        </strong>{' '}
+                        ({alert.latest_date})
+                      </div>
+                    </div>
+                    <div className="mt-2.5 flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCropName(alert.commodity)
+                          if (locations.includes(alert.district)) setLocationName(alert.district)
+                          setActiveTab('find')
+                        }}
+                        className="text-[11px] font-semibold text-[#2F6B3F] underline"
+                      >
+                        Find Alternative Buyers →
+                      </button>
+                      {onOpenMarketIntelligence && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenMarketIntelligence(alert.commodity)}
+                          className="text-[11px] font-medium text-[#5A6D5E] underline"
+                        >
+                          Price Graph
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          <section className="rounded-2xl border border-[#DCE5DA] bg-white/95 p-6 shadow-xs">
             <Bilingual
               en="Welcome to BeleSiri Farmer Desk"
               kn="ಬೆಳೆಸಿರಿ ರೈತ ವೇದಿಕೆಗೆ ಸ್ವಾಗತ"
@@ -1432,5 +1536,6 @@ export function FarmerPortal() {
 
       <VoiceAssistant onApplyDraft={handleVoiceDraft} />
     </main>
+    </div>
   )
 }

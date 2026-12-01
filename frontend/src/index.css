@@ -2,8 +2,8 @@
 
 @layer base {
   :root {
-    --color-ivory: #faf8f2;
-    --color-beige: #f2ede3;
+    --color-ivory: #f9f6ee;
+    --color-beige: #f1ebe0;
     --color-botanical: #1b3b24;
     --color-leaf: #2f6b3f;
     --color-sage: #5c7563;
@@ -20,15 +20,46 @@
   body {
     overflow-x: hidden;
     background-color: var(--color-ivory);
-    background-image:
-      radial-gradient(circle at 12% 10%, rgba(47, 107, 63, 0.045) 0%, transparent 38%),
-      radial-gradient(circle at 88% 85%, rgba(184, 148, 70, 0.05) 0%, transparent 42%);
     color: var(--color-botanical);
     font-family: "Inter", "Noto Sans Kannada", system-ui, -apple-system, sans-serif;
     font-size: 16px;
     line-height: 1.5;
     -webkit-font-smoothing: antialiased;
   }
+}
+
+/* Layered Botanical Surface Treatments (never plain white or flat green) */
+.bg-agri-botanical {
+  background-color: #f8f5ec;
+  background-image:
+    radial-gradient(circle at 8% 12%, rgba(47, 107, 63, 0.08) 0%, transparent 42%),
+    radial-gradient(circle at 92% 18%, rgba(184, 148, 70, 0.09) 0%, transparent 40%),
+    radial-gradient(circle at 50% 90%, rgba(92, 117, 99, 0.07) 0%, transparent 50%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' viewBox='0 0 120 120'%3E%3Cg fill='none' stroke='%232F6B3F' stroke-opacity='0.05' stroke-width='1.1'%3E%3Cpath d='M25 90C25 65 45 45 70 45C70 70 50 90 25 90Z'/%3E%3Cpath d='M25 90L62 53'/%3E%3Cpath d='M85 30C95 20 108 18 112 22C116 26 114 39 104 49C94 59 81 61 77 57C73 53 75 40 85 30Z'/%3E%3C/g%3E%3C/svg%3E");
+}
+
+.bg-agri-farmer {
+  background-color: #f7f3e8;
+  background-image:
+    radial-gradient(circle at 14% 8%, rgba(196, 154, 69, 0.11) 0%, transparent 45%),
+    radial-gradient(circle at 86% 24%, rgba(47, 107, 63, 0.09) 0%, transparent 45%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140' viewBox='0 0 140 140'%3E%3Cg fill='none' stroke='%234A6B49' stroke-opacity='0.055' stroke-width='1.1'%3E%3Cpath d='M70 118V42'/%3E%3Cpath d='M70 92C52 92 42 78 44 62C60 62 70 74 70 92Z'/%3E%3Cpath d='M70 78C88 78 98 64 96 48C80 48 70 60 70 78Z'/%3E%3C/g%3E%3C/svg%3E");
+}
+
+.bg-agri-buyer {
+  background-color: #f4f1ea;
+  background-image:
+    radial-gradient(circle at 90% 10%, rgba(47, 107, 63, 0.075) 0%, transparent 42%),
+    radial-gradient(circle at 10% 80%, rgba(184, 148, 70, 0.07) 0%, transparent 42%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96' viewBox='0 0 96 96'%3E%3Cpath d='M0 48H96M48 0V96' stroke='%232F6B3F' stroke-opacity='0.035' stroke-width='1'/%3E%3C/svg%3E");
+}
+
+.bg-agri-watch {
+  background-color: #faf4ec;
+  background-image:
+    radial-gradient(circle at 15% 12%, rgba(184, 74, 57, 0.08) 0%, transparent 42%),
+    radial-gradient(circle at 88% 20%, rgba(196, 134, 43, 0.1) 0%, transparent 44%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' viewBox='0 0 120 120'%3E%3Cg fill='none' stroke='%238B5A2B' stroke-opacity='0.045' stroke-width='1'%3E%3Ccircle cx='60' cy='60' r='34'/%3E%3Cpath d='M36 60H84'/%3E%3C/g%3E%3C/svg%3E");
 }
 
 .fluid-hero {
@@ -72,7 +103,7 @@
 @keyframes pageReveal {
   0% {
     opacity: 0;
-    transform: translateY(14px);
+    transform: translateY(12px);
   }
   100% {
     opacity: 1;
@@ -101,14 +132,36 @@
   }
 }
 
+@keyframes leafSway {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(10px, 8px, 0) rotate(8deg);
+  }
+}
+
+@keyframes sunSweep {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: translateX(-8%);
+  }
+  50% {
+    opacity: 0.58;
+    transform: translateX(8%);
+  }
+}
+
 @keyframes successCheck {
   0% {
     opacity: 0;
-    transform: scale(0.8);
+    transform: scale(0.84);
   }
   65% {
     opacity: 1;
-    transform: scale(1.06);
+    transform: scale(1.04);
   }
   100% {
     opacity: 1;
@@ -121,7 +174,7 @@
 }
 
 .animate-page-reveal {
-  animation: pageReveal 0.55s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: pageReveal 0.5s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .animate-modal-pop {
@@ -130,6 +183,14 @@
 
 .animate-field-zoom {
   animation: fieldZoom 20s ease-in-out infinite;
+}
+
+.animate-leaf-sway {
+  animation: leafSway 7.5s ease-in-out infinite;
+}
+
+.animate-sun-sweep {
+  animation: sunSweep 10s ease-in-out infinite;
 }
 
 .animate-success-pop {

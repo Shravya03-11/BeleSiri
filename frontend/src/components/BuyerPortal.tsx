@@ -317,7 +317,8 @@ export function BuyerPortal() {
   const totalSpendInr = completedTransactions.reduce((s, o) => s + o.total_amount_inr, 0)
 
   return (
-    <main className="animate-page-reveal mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
+    <div className="bg-agri-buyer min-h-[calc(100vh-64px)]">
+      <main className="animate-page-reveal mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
       {/* Header & Procurement Tabs */}
       <section className="rounded-2xl border border-[#DFD8C8] bg-white p-5 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-4">
@@ -1443,5 +1444,6 @@ export function BuyerPortal() {
         </div>
       )}
     </main>
+    </div>
   )
 }

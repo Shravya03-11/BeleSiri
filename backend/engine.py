@@ -20,7 +20,8 @@ from models import (
 
 COMMODITY_CONFIG: Dict[str, Dict[str, float]] = {
     "chrysanthemum": {"base_shelf_life_hours": 36.0, "harvest_pack_cost_per_kg": 3.50, "local_mandi_spot_per_kg": 1.0},
-    "tomato": {"base_shelf_life_hours": 72.0, "harvest_pack_cost_per_kg": 2.00, "local_mandi_spot_per_kg": 5.5},
+    "tomato": {"base_shelf_life_hours": 72.0, "harvest_pack_cost_per_kg": 2.00, "local_mandi_spot_per_kg": 4.5},
+    "spinach": {"base_shelf_life_hours": 24.0, "harvest_pack_cost_per_kg": 2.50, "local_mandi_spot_per_kg": 16.5},
     "onion": {"base_shelf_life_hours": 240.0, "harvest_pack_cost_per_kg": 1.50, "local_mandi_spot_per_kg": 15.0},
     "potato": {"base_shelf_life_hours": 300.0, "harvest_pack_cost_per_kg": 1.50, "local_mandi_spot_per_kg": 14.0},
     "marigold": {"base_shelf_life_hours": 48.0, "harvest_pack_cost_per_kg": 2.80, "local_mandi_spot_per_kg": 10.5},
