@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Check, Mic, MicOff, Send, Volume2, X } from 'lucide-react'
-import { getTranslations, SUPPORTED_LANGUAGES, type FarmerLang } from '../i18n'
+import { Bilingual } from './Bilingual'
 
 export interface VoiceDraft {
   cropName: string
@@ -10,7 +10,6 @@ export interface VoiceDraft {
 }
 
 interface VoiceAssistantProps {
-  language: FarmerLang
   onApplyDraft: (draft: VoiceDraft, autoSubmitAndFind?: boolean) => void
 }
 
@@ -71,7 +70,7 @@ function parseSpokenText(text: string, current: VoiceDraft): VoiceDraft {
     }
   }
 
-  const qtyMatch = text.match(/(\d+(?:\.\d+)?)\s*(?:kg|ಕೆಜಿ|kilogram|kilo|किग्रा|కేజీ|கிலோ)/i)
+  const qtyMatch = text.match(/(\d+(?:\.\d+)?)\s*(?:kg|ಕೆಜಿ|kilogram|kilo)/i)
   if (qtyMatch) {
     next.quantityKg = qtyMatch[1]
   } else {
@@ -82,7 +81,7 @@ function parseSpokenText(text: string, current: VoiceDraft): VoiceDraft {
   }
 
   const rateMatch = text.match(
-    /(?:₹|rs\.?|rupees?|ರೂಪಾಯಿ|ದರ|rate|दर)\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*(?:₹|rs\.?|rupees?|ರೂಪಾಯಿ|per kg)/i
+    /(?:₹|rs\.?|rupees?|ರೂಪಾಯಿ|ದರ|rate)\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*(?:₹|rs\.?|rupees?|ರೂಪಾಯಿ|per kg)/i
   )
   if (rateMatch) {
     next.askingRate = rateMatch[1] || rateMatch[2]
@@ -91,9 +90,10 @@ function parseSpokenText(text: string, current: VoiceDraft): VoiceDraft {
   return next
 }
 
-export function VoiceAssistant({ language, onApplyDraft }: VoiceAssistantProps) {
+export function VoiceAssistant({ onApplyDraft }: VoiceAssistantProps) {
   const [open, setOpen] = useState(false)
   const [listening, setListening] = useState(false)
+  const [speechLang, setSpeechLang] = useState<'kn-IN' | 'en-IN'>('kn-IN')
   const [inputText, setInputText] = useState('')
   const [draft, setDraft] = useState<VoiceDraft>({
     cropName: '',
@@ -101,10 +101,13 @@ export function VoiceAssistant({ language, onApplyDraft }: VoiceAssistantProps) 
     locationName: '',
     askingRate: '',
   })
-  const [messages, setMessages] = useState<{ role: 'assistant' | 'farmer'; text: string }[]>([])
-
-  const t = getTranslations(language)
-  const langMeta = SUPPORTED_LANGUAGES.find((l) => l.code === language) ?? SUPPORTED_LANGUAGES[0]
+  const [messages, setMessages] = useState<{ role: 'assistant' | 'farmer'; en: string; kn: string }[]>([
+    {
+      role: 'assistant',
+      en: 'Tell me your crop, quantity in kg, location, and expected rate.',
+      kn: 'ನಿಮ್ಮ ಬಳಿ ಯಾವ ಬೆಳೆ, ಎಷ್ಟು ಕೆಜಿ ಇದೆ, ಯಾವ ಊರು ಮತ್ತು ಎಷ್ಟು ದರ ಎಂದು ಹೇಳಿ.',
+    },
+  ])
 
   const speechApiAvailable =
     typeof window !== 'undefined' &&
@@ -115,15 +118,11 @@ export function VoiceAssistant({ language, onApplyDraft }: VoiceAssistantProps) 
           .webkitSpeechRecognition
     )
 
-  useEffect(() => {
-    setMessages([{ role: 'assistant', text: t.voiceGreeting }])
-  }, [t.voiceGreeting])
-
-  const speakOut = (text: string) => {
+  const speakOut = (text: string, lang: 'kn-IN' | 'en-IN') => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return
     window.speechSynthesis.cancel()
     const utter = new SpeechSynthesisUtterance(text)
-    utter.lang = langMeta.speechCode
+    utter.lang = lang
     utter.rate = 0.95
     window.speechSynthesis.speak(utter)
   }
@@ -135,23 +134,28 @@ export function VoiceAssistant({ language, onApplyDraft }: VoiceAssistantProps) 
     const updated = parseSpokenText(clean, draft)
     setDraft(updated)
 
-    let reply = t.voiceReadyMsg
+    let enReply = ''
+    let knReply = ''
+
     if (!updated.cropName || !updated.quantityKg) {
-      reply = t.voiceGreeting
+      enReply = 'Please mention your crop name and quantity in kg (e.g. 500 kg chrysanthemum).'
+      knReply = 'ದಯವಿಟ್ಟು ಬೆಳೆಯ ಹೆಸರು ಮತ್ತು ಕೆಜಿ ಪ್ರಮಾಣವನ್ನು ಹೇಳಿ (ಉದಾ: 500 ಕೆಜಿ ಸೇವಂತಿಗೆ).'
     } else if (!updated.locationName) {
-      reply = t.voiceAskLocation
-    } else if (!updated.askingRate) {
-      updated.askingRate = '11'
+      enReply = `Understood: ${updated.quantityKg} kg ${updated.cropName}. Which town or village are you selling from?`
+      knReply = `ನಿಮ್ಮ ಬಳಿ ${updated.quantityKg} ಕೆಜಿ ${updated.cropName} ಇದೆ ಎಂದು ಅರ್ಥವಾಯಿತು. ಯಾವ ಊರಿನಿಂದ ಮಾರಾಟ ಮಾಡಬೇಕು?`
+    } else {
+      if (!updated.askingRate) updated.askingRate = '11'
       setDraft({ ...updated })
-      reply = t.voiceReadyMsg
+      enReply = `Ready: ${updated.quantityKg} kg ${updated.cropName} from ${updated.locationName} at ₹${updated.askingRate}/kg. Confirm below to save and find buyers.`
+      knReply = `ಸಿದ್ಧವಾಗಿದೆ: ${updated.locationName} ದಿಂದ ${updated.quantityKg} ಕೆಜಿ ${updated.cropName} (₹${updated.askingRate}/ಕೆಜಿ). ಉಳಿಸಲು ಕೆಳಗೆ ದೃಢೀಕರಿಸಿ.`
     }
 
     setMessages((prev) => [
       ...prev,
-      { role: 'farmer', text: clean },
-      { role: 'assistant', text: reply },
+      { role: 'farmer', en: clean, kn: '' },
+      { role: 'assistant', en: enReply, kn: knReply },
     ])
-    speakOut(reply)
+    speakOut(speechLang === 'kn-IN' ? knReply : enReply, speechLang)
   }
 
   const startMic = () => {
@@ -161,13 +165,15 @@ export function VoiceAssistant({ language, onApplyDraft }: VoiceAssistantProps) 
     }
     const Recognition = win.SpeechRecognition || win.webkitSpeechRecognition
     if (!Recognition) {
-      setMessages((prev) => [...prev, { role: 'assistant', text: t.voiceUnsupported }])
-      speakOut(t.voiceUnsupported)
+      const enWarn = 'Microphone speech recognition is not supported in this browser. Please type or tap an example below.'
+      const knWarn = 'ಈ ಬ್ರೌಸರ್‌ನಲ್ಲಿ ಧ್ವನಿ ಗುರುತಿಸುವಿಕೆ ಲಭ್ಯವಿಲ್ಲ. ಕೆಳಗೆ ಟೈಪ್ ಮಾಡಿ ಅಥವಾ ಉದಾಹರಣೆ ಒತ್ತಿ.'
+      setMessages((prev) => [...prev, { role: 'assistant', en: enWarn, kn: knWarn }])
+      speakOut(speechLang === 'kn-IN' ? knWarn : enWarn, speechLang)
       return
     }
 
     const recognition = new Recognition()
-    recognition.lang = langMeta.speechCode
+    recognition.lang = speechLang
     recognition.interimResults = false
     recognition.maxAlternatives = 1
 
@@ -190,45 +196,63 @@ export function VoiceAssistant({ language, onApplyDraft }: VoiceAssistantProps) 
         type="button"
         onClick={() => {
           setOpen(true)
-          speakOut(t.voiceGreeting)
+          speakOut(
+            'ನಿಮ್ಮ ಬಳಿ ಯಾವ ಬೆಳೆ, ಎಷ್ಟು ಕೆಜಿ ಇದೆ ಎಂದು ಹೇಳಿ.',
+            'kn-IN'
+          )
         }}
-        className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2.5 rounded-xl bg-[#2F6B3F] px-5 py-3.5 text-sm font-semibold text-white shadow-[0_10px_28px_rgba(27,59,36,0.28)] transition hover:bg-[#245331]"
+        className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2.5 rounded-2xl bg-[#2F6B3F] px-4 py-3 text-left text-white shadow-[0_10px_28px_rgba(27,59,36,0.28)] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#245331] active:scale-[0.98]"
       >
-        <Mic className="h-5 w-5" />
-        <span>{t.voiceButton}</span>
+        <Mic className="h-5 w-5 shrink-0" />
+        <Bilingual
+          en="BeleSiri Voice"
+          kn="ಬೆಳೆಸಿರಿ ಧ್ವನಿ ಸಹಾಯಕ"
+          enClassName="text-xs font-semibold text-white"
+          knClassName="text-[10px] text-white/85"
+        />
       </button>
 
       {open && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-[#1B3B24]/35 p-4 backdrop-blur-[2px] sm:items-center">
-          <div className="w-full max-w-md overflow-hidden rounded-2xl border border-[#D4CCB8] bg-[#FAF8F2] shadow-xl">
+          <div className="animate-modal-pop w-full max-w-md overflow-hidden rounded-2xl border border-[#D4CCB8] bg-[#FAF8F2] shadow-2xl">
             <div className="flex items-center justify-between border-b border-[#E5DEC9] bg-white px-5 py-3.5">
               <div className="flex items-center gap-2.5">
-                <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#EBF4EC] text-[#2F6B3F]">
+                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#EBF4EC] text-[#2F6B3F]">
                   <Volume2 className="h-4 w-4" />
                 </span>
-                <div>
-                  <h3 className="text-sm font-semibold text-[#1B3B24]">{t.voiceTitle}</h3>
-                  <p className="text-[11px] text-[#5A6D5E]">
-                    {t.voiceSubtitle} ({langMeta.native})
-                  </p>
-                </div>
+                <Bilingual
+                  en="BeleSiri Voice Assistant"
+                  kn="ಬೆಳೆಸಿರಿ ಧ್ವನಿ ಸಹಾಯಕ"
+                  enClassName="text-sm font-semibold text-[#1B3B24]"
+                  knClassName="text-[11px]"
+                />
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setOpen(false)
-                  if ('speechSynthesis' in window) window.speechSynthesis.cancel()
-                }}
-                aria-label="Close"
-                className="rounded-lg p-1.5 text-[#5A6D5E] hover:bg-[#F2EDE3]"
-              >
-                <X className="h-4 w-4" />
-              </button>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSpeechLang((l) => (l === 'kn-IN' ? 'en-IN' : 'kn-IN'))}
+                  className="rounded-lg border border-[#D4CCB8] bg-[#FAF8F2] px-2.5 py-1 text-[10px] font-semibold text-[#1B3B24]"
+                >
+                  Mic: {speechLang === 'kn-IN' ? 'ಕನ್ನಡ' : 'English'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpen(false)
+                    if ('speechSynthesis' in window) window.speechSynthesis.cancel()
+                  }}
+                  aria-label="Close"
+                  className="rounded-lg p-1.5 text-[#5A6D5E] hover:bg-[#F2EDE3]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             </div>
 
             {!speechApiAvailable && (
               <div className="border-b border-[#E8DFC8] bg-[#FCF7EA] px-5 py-2 text-[11px] text-[#755A21]">
-                {t.voiceUnsupported}
+                Browser microphone API unavailable here — type or tap an example below. · ಈ ಬ್ರೌಸರ್‌ನಲ್ಲಿ ಮೈಕ್ ಲಭ್ಯವಿಲ್ಲ, ಕೆಳಗೆ ಟೈಪ್ ಮಾಡಿ.
               </div>
             )}
 
@@ -242,16 +266,24 @@ export function VoiceAssistant({ language, onApplyDraft }: VoiceAssistantProps) 
                       : 'ml-8 bg-[#2F6B3F] text-white'
                   }`}
                 >
-                  {m.text}
+                  <div>{m.en}</div>
+                  {m.kn && (
+                    <div className="font-kannada mt-1 text-[11px] text-[#3B6247]">{m.kn}</div>
+                  )}
                 </div>
               ))}
             </div>
 
             <div className="border-t border-[#E5DEC9] bg-[#F5F1E8] px-5 py-3">
+              <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-[#5A6D5E]">
+                Quick Voice Examples · ತ್ವರಿತ ಉದಾಹರಣೆಗಳು
+              </div>
               <div className="flex flex-wrap gap-1.5">
                 <button
                   type="button"
-                  onClick={() => handleUtterance('ನನ್ನ ಬಳಿ 500 ಕೆಜಿ ಸೇವಂತಿಗೆ ಹೂವಿದೆ ಚಿಕ್ಕಬಳ್ಳಾಪುರ ದರ 11')}
+                  onClick={() =>
+                    handleUtterance('ನನ್ನ ಬಳಿ 500 ಕೆಜಿ ಸೇವಂತಿಗೆ ಹೂವಿದೆ ಚಿಕ್ಕಬಳ್ಳಾಪುರ ದರ 11')
+                  }
                   className="rounded-lg border border-[#D4CCB8] bg-white px-2.5 py-1 text-[11px] text-[#1B3B24] hover:border-[#2F6B3F]"
                 >
                   500 ಕೆಜಿ ಸೇವಂತಿಗೆ · ಚಿಕ್ಕಬಳ್ಳಾಪುರ
@@ -268,7 +300,7 @@ export function VoiceAssistant({ language, onApplyDraft }: VoiceAssistantProps) 
 
             {readyToApply && (
               <div className="border-t border-[#D4E2D4] bg-[#EEF6EE] px-5 py-3">
-                <div className="text-xs font-medium text-[#1B3B24]">
+                <div className="text-xs font-semibold text-[#1B3B24]">
                   {draft.quantityKg} kg · {draft.cropName} · {draft.locationName} (₹
                   {draft.askingRate || '11'}/kg)
                 </div>
@@ -278,10 +310,15 @@ export function VoiceAssistant({ language, onApplyDraft }: VoiceAssistantProps) 
                     onApplyDraft({ ...draft, askingRate: draft.askingRate || '11' }, true)
                     setOpen(false)
                   }}
-                  className="mt-2 inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#2F6B3F] px-4 py-2 text-xs font-semibold text-white hover:bg-[#245331]"
+                  className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#2F6B3F] px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-[#245331] active:scale-[0.98]"
                 >
-                  <Check className="h-3.5 w-3.5" />
-                  <span>{t.voiceConfirmBtn}</span>
+                  <Check className="h-4 w-4 shrink-0" />
+                  <Bilingual
+                    en="Confirm, Save & Find Buyers"
+                    kn="ದೃಢೀಕರಿಸಿ, ಉಳಿಸಿ ಮತ್ತು ಖರೀದಿದಾರರನ್ನು ಹುಡುಕಿ"
+                    inline
+                    knClassName="text-white/85"
+                  />
                 </button>
               </div>
             )}
@@ -290,10 +327,10 @@ export function VoiceAssistant({ language, onApplyDraft }: VoiceAssistantProps) 
               <button
                 type="button"
                 onClick={startMic}
-                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-white transition ${
+                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white transition ${
                   listening ? 'animate-pulse bg-[#B84A39]' : 'bg-[#2F6B3F] hover:bg-[#245331]'
                 }`}
-                aria-label="Speak"
+                aria-label="Speak into microphone"
               >
                 {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
               </button>
@@ -308,8 +345,8 @@ export function VoiceAssistant({ language, onApplyDraft }: VoiceAssistantProps) 
                     setInputText('')
                   }
                 }}
-                placeholder={t.voicePlaceholder}
-                className="flex-1 rounded-lg border border-[#D4CCB8] bg-[#FAF8F2] px-3 py-2 text-xs text-[#1B3B24] focus:border-[#2F6B3F] focus:bg-white focus:outline-none"
+                placeholder="Speak or type crop details · ಮಾತನಾಡಿ ಅಥವಾ ಟೈಪ್ ಮಾಡಿ..."
+                className="flex-1 rounded-xl border border-[#D4CCB8] bg-[#FAF8F2] px-3 py-2 text-xs text-[#1B3B24] focus:border-[#2F6B3F] focus:bg-white focus:outline-none"
               />
 
               <button
@@ -319,7 +356,7 @@ export function VoiceAssistant({ language, onApplyDraft }: VoiceAssistantProps) 
                   setInputText('')
                 }}
                 aria-label="Send"
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#D4E2D4] bg-[#F4F8F4] text-[#2F6B3F] hover:bg-[#E7F0E7]"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#D4E2D4] bg-[#F4F8F4] text-[#2F6B3F] hover:bg-[#E7F0E7]"
               >
                 <Send className="h-4 w-4" />
               </button>

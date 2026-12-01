@@ -231,11 +231,17 @@ def optimize_rescue(req: OptimizeRequest, buyers: List[Dict[str, Any]]) -> Optim
         mandi_baseline_for_alloc = round(local_mandi_net_per_kg * alloc_kg, 2)
         recovery_vs_mandi = round(total_net - mandi_baseline_for_alloc, 2)
 
+        urgency_label = (
+            "Urgent dispatch priority"
+            if residual_after_transit < 10.0
+            else "Safe shelf-life margin"
+        )
         reasons = [
             f"Accepts Grade {req.grade.value} ({buyer['buyer_type']})",
             f"{dist_km} km from {req.origin_hub} (~{transit_hours}h transit)",
+            f"{urgency_label}: {residual_after_transit:.1f}h usable life left on arrival",
             f"Capacity {int(cap_kg)} kg covers {int(alloc_kg)} kg lot",
-            f"Est. net ₹{net_per_kg}/kg after transport, handling & {int(commission_pct * 100)}% commission",
+            f"Est. net ₹{net_per_kg}/kg after ₹{transport_per_kg}/kg transport, ₹{handling_per_kg}/kg handling & {int(commission_pct * 100)}% commission",
         ]
 
         viable.append(
