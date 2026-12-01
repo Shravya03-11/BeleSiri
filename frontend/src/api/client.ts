@@ -802,6 +802,15 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   getImpact: () => request<ImpactMetrics>('/api/analytics/impact'),
+  getLanguagePreference: (sessionKey = 'default') =>
+    request<{ session_key: string; language_code: string }>(
+      `/api/preferences/language?session_key=${encodeURIComponent(sessionKey)}`
+    ),
+  setLanguagePreference: (sessionKey = 'default', languageCode = 'kn') =>
+    request<{ saved: boolean; language_code: string }>('/api/preferences/language', {
+      method: 'POST',
+      body: JSON.stringify({ session_key: sessionKey, language_code: languageCode }),
+    }),
 
   // Supply Chain: Hubs, Bookings, Inventory
   getHubs: () => request<CollectionHub[]>('/api/hubs'),

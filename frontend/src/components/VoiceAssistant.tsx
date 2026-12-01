@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Check, Mic, MicOff, Send, Volume2, X } from 'lucide-react'
+import { LANGUAGE_OPTIONS, useLanguage } from '../i18n/LanguageContext'
 import { Bilingual } from './Bilingual'
 
 export interface VoiceDraft {
@@ -44,12 +45,13 @@ const KNOWN_HUBS = [
 ]
 
 const KNOWN_CROPS = [
-  { keywords: ['ಸೇವಂತಿಗೆ', 'sevanthige', 'chrysanthemum', 'ಹೂವು'], crop: 'Chrysanthemum' },
-  { keywords: ['ಟೊಮೆಟೊ', 'tomato', 'tomatoes'], crop: 'Tomato' },
-  { keywords: ['ಚೆಂಡು', 'marigold'], crop: 'Marigold' },
-  { keywords: ['ಮಲ್ಲಿಗೆ', 'jasmine', 'mallige'], crop: 'Jasmine' },
-  { keywords: ['ಈರುಳ್ಳಿ', 'onion', 'onions'], crop: 'Onion' },
-  { keywords: ['ಆಲೂಗಡ್ಡೆ', 'potato', 'potatoes'], crop: 'Potato' },
+  { keywords: ['ಸೇವಂತಿಗೆ', 'sevanthige', 'chrysanthemum', 'ಹೂವು', 'गुलदाउदी', 'చామంతి', 'சாமந்தி', 'शेवंती'], crop: 'Chrysanthemum' },
+  { keywords: ['ಟೊಮೆಟೊ', 'tomato', 'tomatoes', 'टमाटर', 'టమోటా', 'தக்காளி', 'टोमॅटो'], crop: 'Tomato' },
+  { keywords: ['ಪಾಲಕ್', 'spinach', 'पालक', 'పాలకూర', 'பசலைக்கீரை'], crop: 'Spinach' },
+  { keywords: ['ಚೆಂಡು', 'marigold', 'गेंदा', 'బంతి', 'झेंडू'], crop: 'Marigold' },
+  { keywords: ['ಮಲ್ಲಿಗೆ', 'jasmine', 'mallige', 'चमेली', 'మల్లె', 'மல்லிகை', 'मोगरा'], crop: 'Jasmine' },
+  { keywords: ['ಈರುಳ್ಳಿ', 'onion', 'onions', 'प्याज', 'ఉల్లిపాయ', 'வெங்காயம்', 'कांदा'], crop: 'Onion' },
+  { keywords: ['ಆಲೂಗಡ್ಡೆ', 'potato', 'potatoes', 'आलू', 'బంగాళాదుంప', 'உருளைக்கிழங்கு', 'बटाटा'], crop: 'Potato' },
 ]
 
 function parseSpokenText(text: string, current: VoiceDraft): VoiceDraft {
@@ -91,9 +93,15 @@ function parseSpokenText(text: string, current: VoiceDraft): VoiceDraft {
 }
 
 export function VoiceAssistant({ onApplyDraft }: VoiceAssistantProps) {
+  const { lang } = useLanguage()
   const [open, setOpen] = useState(false)
   const [listening, setListening] = useState(false)
-  const [speechLang, setSpeechLang] = useState<'kn-IN' | 'en-IN'>('kn-IN')
+  const [speechLang, setSpeechLang] = useState<string>('kn-IN')
+
+  useEffect(() => {
+    const matched = LANGUAGE_OPTIONS.find((l) => l.code === lang)
+    if (matched) setSpeechLang(matched.speechLocale)
+  }, [lang])
   const [inputText, setInputText] = useState('')
   const [draft, setDraft] = useState<VoiceDraft>({
     cropName: '',
@@ -118,11 +126,11 @@ export function VoiceAssistant({ onApplyDraft }: VoiceAssistantProps) {
           .webkitSpeechRecognition
     )
 
-  const speakOut = (text: string, lang: 'kn-IN' | 'en-IN') => {
+  const speakOut = (text: string, locale: string) => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return
     window.speechSynthesis.cancel()
     const utter = new SpeechSynthesisUtterance(text)
-    utter.lang = lang
+    utter.lang = locale
     utter.rate = 0.95
     window.speechSynthesis.speak(utter)
   }
@@ -229,13 +237,18 @@ export function VoiceAssistant({ onApplyDraft }: VoiceAssistantProps) {
               </div>
 
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setSpeechLang((l) => (l === 'kn-IN' ? 'en-IN' : 'kn-IN'))}
-                  className="rounded-lg border border-[#D4CCB8] bg-[#FAF8F2] px-2.5 py-1 text-[10px] font-semibold text-[#1B3B24]"
+                <select
+                  aria-label="Voice recognition language"
+                  value={speechLang}
+                  onChange={(e) => setSpeechLang(e.target.value)}
+                  className="rounded-lg border border-[#D4CCB8] bg-[#FAF8F2] px-2 py-1 text-[10px] font-semibold text-[#1B3B24] focus:outline-none"
                 >
-                  Mic: {speechLang === 'kn-IN' ? 'ಕನ್ನಡ' : 'English'}
-                </button>
+                  {LANGUAGE_OPTIONS.map((opt) => (
+                    <option key={opt.speechLocale} value={opt.speechLocale}>
+                      Mic: {opt.nativeLabel}
+                    </option>
+                  ))}
+                </select>
                 <button
                   type="button"
                   onClick={() => {

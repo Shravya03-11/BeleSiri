@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useLanguage } from '../i18n/LanguageContext'
 
 interface BilingualProps {
   en: string
@@ -10,8 +11,8 @@ interface BilingualProps {
 }
 
 /**
- * Simultaneous English-first + supporting Kannada text block (~75% English emphasis,
- * clear Noto Sans Kannada line directly below or alongside).
+ * Simultaneous English-first + supporting regional language block (~75% English emphasis,
+ * Kannada by default or user-selected Indian language directly below or alongside).
  */
 export function Bilingual({
   en,
@@ -21,11 +22,28 @@ export function Bilingual({
   knClassName = '',
   inline = false,
 }: BilingualProps) {
+  const { lang, translateSecondary } = useLanguage()
+  const secondaryText = translateSecondary(en, kn)
+
+  if (lang === 'en' || !secondaryText) {
+    return inline ? (
+      <span className={className}>
+        <span className={enClassName}>{en}</span>
+      </span>
+    ) : (
+      <span className={`block ${className}`}>
+        <span className={`block ${enClassName}`}>{en}</span>
+      </span>
+    )
+  }
+
   if (inline) {
     return (
       <span className={className}>
         <span className={enClassName}>{en}</span>{' '}
-        <span className={`font-kannada text-[0.78em] opacity-85 ${knClassName}`}>· {kn}</span>
+        <span className={`font-kannada text-[0.78em] opacity-85 ${knClassName}`}>
+          · {secondaryText}
+        </span>
       </span>
     )
   }
@@ -36,7 +54,7 @@ export function Bilingual({
       <span
         className={`font-kannada mt-0.5 block text-[0.76em] leading-snug text-[#46634D] ${knClassName}`}
       >
-        {kn}
+        {secondaryText}
       </span>
     </span>
   )

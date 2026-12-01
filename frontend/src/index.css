@@ -123,7 +123,13 @@
 }
 
 .font-kannada {
-  font-family: "Noto Sans Kannada", "Inter", sans-serif;
+  font-family:
+    "Noto Sans Kannada",
+    "Noto Sans Devanagari",
+    "Noto Sans Telugu",
+    "Noto Sans Tamil",
+    "Inter",
+    sans-serif;
 }
 
 @keyframes logoEntrance {

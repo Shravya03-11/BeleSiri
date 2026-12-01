@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   Bell,
   CheckCircle2,
+  Globe,
   Leaf,
   LineChart,
   ShieldAlert,
@@ -12,6 +13,7 @@ import {
   Warehouse,
 } from 'lucide-react'
 import { type NotificationRecord, type SpoilageAlertRecord } from '../api/client'
+import { LANGUAGE_OPTIONS, useLanguage, type SupportedLang } from '../i18n/LanguageContext'
 import { Bilingual } from './Bilingual'
 import { LogoMark } from './LogoMark'
 
@@ -45,6 +47,7 @@ export function BrandHeader({
 }: BrandHeaderProps) {
   const [alertsOpen, setAlertsOpen] = useState(false)
   const dropdownRef = useRef<HTMLDivElement | null>(null)
+  const { lang, setLang } = useLanguage()
 
   const unreadNotifCount = notifications.filter((n) => !n.is_read).length
   const unreadFreshnessCount = freshnessAlerts.filter((a) => !a.is_read).length
@@ -87,6 +90,24 @@ export function BrandHeader({
             />
           </div>
         </button>
+
+        {role === 'landing' && (
+          <div className="inline-flex items-center gap-1.5 rounded-xl border border-[#D4CCB8] bg-white/92 px-2.5 py-1.5 shadow-xs">
+            <Globe className="h-3.5 w-3.5 text-[#2F6B3F]" />
+            <select
+              aria-label="Select supporting language"
+              value={lang}
+              onChange={(e) => setLang(e.target.value as SupportedLang)}
+              className="bg-transparent text-xs font-semibold text-[#1B3B24] focus:outline-none"
+            >
+              {LANGUAGE_OPTIONS.map((opt) => (
+                <option key={opt.code} value={opt.code}>
+                  {opt.nativeLabel} ({opt.englishName})
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
         {role !== 'landing' && (
           <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">
@@ -193,8 +214,24 @@ export function BrandHeader({
               </nav>
             )}
 
-            {/* Top-Right Corner Utilities: Alerts Bell + Switch Role */}
+            {/* Top-Right Corner Utilities: Language Switcher + Alerts Bell + Switch Role */}
             <div className="flex shrink-0 items-center gap-1.5">
+              <div className="inline-flex items-center gap-1 rounded-xl border border-[#D4CCB8] bg-white/95 px-2 py-1.5 text-xs font-semibold text-[#1B3B24] hover:border-[#2F6B3F]">
+                <Globe className="h-3.5 w-3.5 shrink-0 text-[#2F6B3F]" />
+                <select
+                  aria-label="Select supporting language"
+                  value={lang}
+                  onChange={(e) => setLang(e.target.value as SupportedLang)}
+                  className="max-w-[92px] bg-transparent text-xs font-semibold text-[#1B3B24] focus:outline-none sm:max-w-none"
+                >
+                  {LANGUAGE_OPTIONS.map((opt) => (
+                    <option key={opt.code} value={opt.code}>
+                      {opt.nativeLabel}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               <div className="relative" ref={dropdownRef}>
                 <button
                   type="button"

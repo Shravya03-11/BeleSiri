@@ -8,6 +8,7 @@ import { HeroLanding } from './components/HeroLanding'
 import { HubOperatorPortal } from './components/HubOperatorPortal'
 import { MarketIntelligence } from './components/MarketIntelligence'
 import { MarketWatch } from './components/MarketWatch'
+import { LanguageProvider } from './i18n/LanguageContext'
 
 export function App() {
   const [role, setRole] = useState<UserRole>('landing')
@@ -64,6 +65,7 @@ export function App() {
   }
 
   return (
+    <LanguageProvider>
     <div className="min-h-screen bg-[#FAF8F2] text-[#1B3B24]">
       {role !== 'landing' && (
         <BrandHeader
@@ -134,6 +136,7 @@ export function App() {
 
       {role === 'hub_operator' && activeView === 'portal' && <HubOperatorPortal />}
     </div>
+    </LanguageProvider>
   )
 }
 
