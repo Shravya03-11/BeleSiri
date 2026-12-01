@@ -138,10 +138,10 @@ export function MarketWatch({ onRescueCrop, onAlertsUpdated }: MarketWatchProps)
     : alerts
 
   return (
-    <section className="bg-agri-watch min-h-[calc(100vh-64px)] px-4 py-6 sm:px-6 sm:py-8">
-      <div className="animate-page-reveal mx-auto max-w-6xl space-y-6">
+    <section className="bg-agri-watch min-h-[calc(100vh-58px)] w-full overflow-x-hidden px-3 py-4 sm:px-6 sm:py-6">
+      <div className="animate-page-reveal mx-auto w-full max-w-7xl min-w-0 space-y-5">
         {/* Header & Status Banner */}
-        <div className="rounded-2xl border border-[#E5D3C2] bg-white/94 p-5 shadow-xs sm:p-6">
+        <div className="rounded-2xl border border-[#E5D3C2] bg-[#FFFEFA]/94 p-4 shadow-xs backdrop-blur-xs sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
               <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-[#9A3F32]">

@@ -88,10 +88,10 @@ export function FreshnessIntelligenceDashboard({
   const kpis = data?.kpis
 
   return (
-    <div className="bg-agri-botanical min-h-screen pb-14">
-      <div className="mx-auto max-w-6xl space-y-6 px-4 pt-6 sm:px-6">
+    <div className="bg-agri-freshness min-h-[calc(100vh-58px)] w-full overflow-x-hidden pb-12">
+      <div className="mx-auto w-full max-w-7xl min-w-0 space-y-5 px-3 pt-4 sm:px-6 sm:pt-6">
         {/* Top Hero */}
-        <section className="rounded-3xl border border-[#DCE5D5] bg-[#FFFEFA]/95 p-6 shadow-sm">
+        <section className="rounded-3xl border border-[#DCE5D5] bg-[#FFFEFA]/92 p-4 shadow-sm backdrop-blur-xs sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
               <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E8F4EC] px-3 py-1 text-[11px] font-bold uppercase tracking-wide text-[#1F6E43]">
@@ -273,9 +273,9 @@ export function FreshnessIntelligenceDashboard({
               </div>
             </div>
 
-            <div className="h-64 w-full">
+            <div className="h-64 w-full min-w-0">
               {data && data.freshness_by_crop.length > 0 ? (
-                <ResponsiveContainer width="100%" height="100%">
+                <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                   <BarChart data={data.freshness_by_crop}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#E8E2D4" />
                     <XAxis dataKey="commodity" tick={{ fontSize: 11, fill: '#35533C' }} />

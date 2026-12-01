@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api } from './api/client'
+import { api, type NotificationRecord, type SpoilageAlertRecord } from './api/client'
 import { BrandHeader, type ActiveView, type UserRole } from './components/BrandHeader'
 import { BuyerPortal } from './components/BuyerPortal'
 import { FarmerPortal } from './components/FarmerPortal'
@@ -14,6 +14,8 @@ export function App() {
   const [activeView, setActiveView] = useState<ActiveView>('portal')
   const [introDone, setIntroDone] = useState(false)
   const [unreadAlerts, setUnreadAlerts] = useState(0)
+  const [notifications, setNotifications] = useState<NotificationRecord[]>([])
+  const [freshnessAlerts, setFreshnessAlerts] = useState<SpoilageAlertRecord[]>([])
   const [intelCommodity, setIntelCommodity] = useState('Tomato')
   const [farmerShortcut, setFarmerShortcut] = useState<{
     commodity: string
@@ -21,16 +23,26 @@ export function App() {
     nonce: number
   } | null>(null)
 
-  const refreshAlertBadge = () => {
+  const refreshAlertBadge = (targetRole: UserRole = role) => {
     api
       .getMarketWatchStatus()
       .then((s) => setUnreadAlerts(s.unread_count))
       .catch(() => {})
+    const notifRole = targetRole === 'buyer' ? 'buyer' : targetRole === 'farmer' ? 'farmer' : undefined
+    api
+      .getNotifications(notifRole)
+      .then(setNotifications)
+      .catch(() => {})
+    api
+      .getFreshnessAlerts(false)
+      .then(setFreshnessAlerts)
+      .catch(() => {})
   }
 
   useEffect(() => {
-    refreshAlertBadge()
-  }, [])
+    refreshAlertBadge(role)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [role])
 
   useEffect(() => {
     if (introDone) return
@@ -59,6 +71,18 @@ export function App() {
           activeView={activeView}
           onSelectView={setActiveView}
           unreadAlertCount={unreadAlerts}
+          notifications={notifications}
+          freshnessAlerts={freshnessAlerts}
+          onMarkNotificationRead={(id) => {
+            void api.markNotificationRead(id).then(() => {
+              setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, is_read: true } : n)))
+            })
+          }}
+          onMarkFreshnessAlertRead={(id) => {
+            void api.markFreshnessAlertRead(id).then(() => {
+              setFreshnessAlerts((prev) => prev.map((a) => (a.id === id ? { ...a, is_read: true } : a)))
+            })
+          }}
           onBackToRoleSelect={() => {
             setRole('landing')
             setActiveView('portal')

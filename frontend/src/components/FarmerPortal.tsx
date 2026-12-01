@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react'
 import {
   AlertTriangle,
   ArrowLeft,
-  Bell,
   Camera,
   CheckCircle2,
   CircleDot,
@@ -33,7 +32,6 @@ import {
   type MarketRiskSummary,
   type MarketWatchAlert,
   type MatchedListing,
-  type NotificationRecord,
   type OfferRecord,
   type OptimizeResponse,
   type OrderRecord,
@@ -89,8 +87,6 @@ export function FarmerPortal({
   const [matches, setMatches] = useState<MatchedListing[]>([])
   const [marketPrices, setMarketPrices] = useState<MarketPriceRecord[]>([])
   const [marketHubs, setMarketHubs] = useState<MarketRiskSummary[]>([])
-  const [notifications, setNotifications] = useState<NotificationRecord[]>([])
-  const [showNotifs, setShowNotifs] = useState(false)
   const [impact, setImpact] = useState<ImpactMetrics | null>(null)
   const [payments, setPayments] = useState<PaymentRecord[]>([])
   const [trackTargetId, setTrackTargetId] = useState<string | number | null>(null)
@@ -131,7 +127,6 @@ export function FarmerPortal({
         offerRows,
         orderRows,
         matchRows,
-        notifRows,
         impactData,
         alertRows,
         payRows,
@@ -141,7 +136,6 @@ export function FarmerPortal({
         api.getOffers(),
         api.getOrders(),
         api.getMatches(),
-        api.getNotifications('farmer'),
         api.getImpact(),
         api.getMarketWatchAlerts(false),
         api.getPaymentsHistory(),
@@ -151,7 +145,6 @@ export function FarmerPortal({
       setOffers(offerRows)
       setOrders(orderRows)
       setMatches(matchRows)
-      setNotifications(notifRows)
       setImpact(impactData)
       setWatchAlerts(alertRows)
       setPayments(payRows)
@@ -385,19 +378,17 @@ export function FarmerPortal({
     completedOrders.reduce((s, o) => s + o.quantity_kg, 0) +
     listings.filter((l) => l.status === 'SOLD').reduce((s, l) => s + l.quantity_kg, 0)
 
-  const unreadNotifs = notifications.filter((n) => !n.is_read).length
-
   return (
-    <div className="bg-agri-farmer min-h-[calc(100vh-64px)]">
-      <main className="animate-page-reveal mx-auto max-w-4xl px-4 pb-24 pt-5 sm:px-6 sm:pt-7">
-      {/* Top Bar: Home button + Portal Tag + Notifications */}
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+    <div className="bg-agri-farmer min-h-[calc(100vh-58px)] w-full overflow-x-hidden">
+      <main className="animate-page-reveal mx-auto w-full max-w-7xl min-w-0 px-3 pb-20 pt-4 sm:px-6 sm:pt-6">
+      {/* Top Bar: Home button + Portal Tag (Alerts live cleanly in the global top-right header) */}
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex items-center gap-3">
           {activeTab !== 'home' && (
             <button
               type="button"
               onClick={() => setActiveTab('home')}
-              className="inline-flex items-center gap-2 rounded-xl border border-[#D4CCB8] bg-white px-3.5 py-2 text-xs font-semibold text-[#1B3B24] shadow-xs transition hover:-translate-y-0.5 hover:border-[#2F6B3F] active:scale-[0.98]"
+              className="inline-flex items-center gap-2 rounded-xl border border-[#D4CCB8] bg-white/95 px-3.5 py-2 text-xs font-semibold text-[#1B3B24] shadow-xs transition hover:-translate-y-0.5 hover:border-[#2F6B3F] active:scale-[0.98]"
             >
               <ArrowLeft className="h-4 w-4 text-[#2F6B3F]" />
               <Bilingual en="Home" kn="ಮುಖಪುಟ" inline knClassName="text-[#2F6B3F]" />
@@ -410,52 +401,7 @@ export function FarmerPortal({
             knClassName="text-[11px] font-medium text-[#4A6852]"
           />
         </div>
-
-        <button
-          type="button"
-          onClick={() => setShowNotifs((v) => !v)}
-          className="relative inline-flex items-center gap-2 rounded-xl border border-[#D4CCB8] bg-white px-3 py-2 text-xs font-medium text-[#1B3B24] shadow-xs transition hover:border-[#2F6B3F]"
-        >
-          <Bell className="h-4 w-4 text-[#2F6B3F]" />
-          <Bilingual en="Alerts" kn="ಸೂಚನೆಗಳು" inline />
-          {unreadNotifs > 0 && (
-            <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-[#B84A39] px-1 text-[10px] font-bold text-white">
-              {unreadNotifs}
-            </span>
-          )}
-        </button>
       </div>
-
-      {showNotifs && notifications.length > 0 && (
-        <div className="animate-modal-pop mb-5 space-y-2 rounded-2xl border border-[#D8E2D7] bg-white p-4 shadow-xs">
-          {notifications.slice(0, 4).map((n) => (
-            <div
-              key={n.id}
-              className="flex items-start justify-between gap-3 rounded-xl bg-[#FAF8F2] px-3.5 py-2.5 text-xs"
-            >
-              <div>
-                <div className="font-semibold text-[#1B3B24]">{n.title}</div>
-                <div className="text-[#4A5E4F]">{n.message}</div>
-              </div>
-              {!n.is_read && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    void api.markNotificationRead(n.id).then(() => {
-                      setNotifications((prev) =>
-                        prev.map((row) => (row.id === n.id ? { ...row, is_read: true } : row))
-                      )
-                    })
-                  }}
-                  className="shrink-0 text-[11px] font-semibold text-[#2F6B3F] underline"
-                >
-                  Mark Read
-                </button>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
 
       {bannerMsg && (
         <div className="animate-success-pop mb-5 flex items-start gap-3 rounded-2xl border border-[#BBD6BF] bg-[#EEF7EF] px-4 py-3.5 shadow-xs">

@@ -219,10 +219,10 @@ export function HubOperatorPortal() {
   }
 
   return (
-    <div className="bg-agri-botanical min-h-screen pb-14">
-      <div className="mx-auto max-w-6xl space-y-6 px-4 pt-6 sm:px-6">
+    <div className="bg-agri-hub min-h-[calc(100vh-58px)] w-full overflow-x-hidden pb-12">
+      <div className="mx-auto w-full max-w-7xl min-w-0 space-y-5 px-3 pt-4 sm:px-6 sm:pt-6">
         {/* Hero Role Banner */}
-        <section className="rounded-3xl border border-[#DCE5D5] bg-[#FFFEFA]/95 p-6 shadow-sm">
+        <section className="rounded-3xl border border-[#DCE5D5] bg-[#FFFEFA]/92 p-4 shadow-sm backdrop-blur-xs sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="space-y-1">
               <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E8F4EC] px-3 py-1 text-[11px] font-bold uppercase tracking-wide text-[#1F6E43]">

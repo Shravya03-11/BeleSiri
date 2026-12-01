@@ -42,7 +42,7 @@ export function HeroLanding({ introDone, onSkipIntro, onSelectRole }: HeroLandin
       )}
 
       {/* Center Stage */}
-      <div className="relative z-10 flex flex-1 flex-col items-center justify-center px-4 py-8 sm:px-6">
+      <div className="relative z-10 flex flex-1 flex-col items-center justify-center px-4 py-4 sm:px-6 sm:py-6">
         {!introDone ? (
           <div className="animate-logo-entrance flex max-w-xl flex-col items-center text-center">
             <LogoMark size="hero" />
@@ -66,7 +66,7 @@ export function HeroLanding({ introDone, onSkipIntro, onSelectRole }: HeroLandin
             </button>
           </div>
         ) : (
-          <div className="animate-page-reveal w-full max-w-4xl text-center">
+          <div className="animate-page-reveal w-full max-w-5xl text-center">
             <Bilingual
               en="Welcome to BeleSiri"
               kn="ನಿಮ್ಮ ಬೆಳೆ, ನಿಮ್ಮ ಬೆಲೆ, ನಿಮ್ಮ ಸಮೃದ್ಧಿ."
@@ -74,20 +74,20 @@ export function HeroLanding({ introDone, onSkipIntro, onSelectRole }: HeroLandin
               knClassName="mt-1 text-sm font-medium text-[#2F6B3F] sm:text-base"
             />
 
-            <div className="mt-7 grid gap-6 sm:grid-cols-2">
+            <div className="mt-5 grid gap-5 sm:grid-cols-2">
               <button
                 type="button"
                 onClick={() => onSelectRole('farmer')}
                 className="group overflow-hidden rounded-2xl border border-[#D4DFD2] bg-white/95 text-left shadow-[0_10px_28px_rgba(27,59,36,0.08)] transition-all duration-300 hover:-translate-y-1 hover:border-[#2F6B3F] hover:shadow-[0_16px_36px_rgba(27,59,36,0.14)] active:scale-[0.99]"
               >
-                <div className="h-44 w-full overflow-hidden bg-[#ECE7DB] sm:h-48">
+                <div className="h-36 w-full overflow-hidden bg-[#ECE7DB] sm:h-44">
                   <img
                     src="/farmer-card.jpg"
                     alt="Karnataka farmer holding freshly harvested chrysanthemum flowers"
                     className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
                   />
                 </div>
-                <div className="p-5 sm:p-6">
+                <div className="p-4 sm:p-5">
                   <Bilingual
                     en="I'm a Farmer"
                     kn="ನಾನು ರೈತ / ರೈತೆ"
@@ -119,14 +119,14 @@ export function HeroLanding({ introDone, onSkipIntro, onSelectRole }: HeroLandin
                 onClick={() => onSelectRole('buyer')}
                 className="group overflow-hidden rounded-2xl border border-[#DFD8C8] bg-white/95 text-left shadow-[0_10px_28px_rgba(27,59,36,0.08)] transition-all duration-300 hover:-translate-y-1 hover:border-[#2F6B3F] hover:shadow-[0_16px_36px_rgba(27,59,36,0.14)] active:scale-[0.99]"
               >
-                <div className="h-44 w-full overflow-hidden bg-[#ECE7DB] sm:h-48">
+                <div className="h-36 w-full overflow-hidden bg-[#ECE7DB] sm:h-44">
                   <img
                     src="/buyer-card.jpg"
                     alt="Produce buyer inspecting fresh agricultural crates"
                     className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
                   />
                 </div>
-                <div className="p-5 sm:p-6">
+                <div className="p-4 sm:p-5">
                   <Bilingual
                     en="I'm a Buyer"
                     kn="ನಾನು ಖರೀದಿದಾರ"

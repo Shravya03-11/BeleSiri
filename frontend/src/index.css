@@ -28,38 +28,75 @@
   }
 }
 
-/* Layered Botanical Surface Treatments (never plain white or flat green) */
+/* Layered Botanical Surface Treatments (warm ivory, sage & forest depth; never plain white or flat green) */
 .bg-agri-botanical {
-  background-color: #f8f5ec;
+  background-color: #f6f1e4;
   background-image:
-    radial-gradient(circle at 8% 12%, rgba(47, 107, 63, 0.08) 0%, transparent 42%),
-    radial-gradient(circle at 92% 18%, rgba(184, 148, 70, 0.09) 0%, transparent 40%),
-    radial-gradient(circle at 50% 90%, rgba(92, 117, 99, 0.07) 0%, transparent 50%),
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' viewBox='0 0 120 120'%3E%3Cg fill='none' stroke='%232F6B3F' stroke-opacity='0.05' stroke-width='1.1'%3E%3Cpath d='M25 90C25 65 45 45 70 45C70 70 50 90 25 90Z'/%3E%3Cpath d='M25 90L62 53'/%3E%3Cpath d='M85 30C95 20 108 18 112 22C116 26 114 39 104 49C94 59 81 61 77 57C73 53 75 40 85 30Z'/%3E%3C/g%3E%3C/svg%3E");
+    radial-gradient(circle at 6% 10%, rgba(47, 107, 63, 0.12) 0%, transparent 40%),
+    radial-gradient(circle at 92% 14%, rgba(196, 154, 69, 0.14) 0%, transparent 42%),
+    radial-gradient(circle at 50% 94%, rgba(74, 117, 84, 0.11) 0%, transparent 48%),
+    linear-gradient(180deg, rgba(250, 247, 238, 0.84) 0%, rgba(238, 236, 221, 0.72) 100%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cg fill='none' stroke='%232F6B3F' stroke-opacity='0.075' stroke-width='1.15'%3E%3Cpath d='M32 142C32 104 62 72 100 72C100 110 70 142 32 142Z'/%3E%3Cpath d='M32 142L88 84'/%3E%3Cpath d='M128 38C142 24 160 22 166 28C172 34 170 52 156 66C142 80 124 82 118 76C112 70 114 52 128 38Z'/%3E%3Cpath d='M12 42Q45 24 78 42T144 42' stroke='%23B89446' stroke-opacity='0.08'/%3E%3C/g%3E%3C/svg%3E");
+  background-attachment: fixed;
 }
 
 .bg-agri-farmer {
-  background-color: #f7f3e8;
+  background-color: #f4efe1;
   background-image:
-    radial-gradient(circle at 14% 8%, rgba(196, 154, 69, 0.11) 0%, transparent 45%),
-    radial-gradient(circle at 86% 24%, rgba(47, 107, 63, 0.09) 0%, transparent 45%),
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140' viewBox='0 0 140 140'%3E%3Cg fill='none' stroke='%234A6B49' stroke-opacity='0.055' stroke-width='1.1'%3E%3Cpath d='M70 118V42'/%3E%3Cpath d='M70 92C52 92 42 78 44 62C60 62 70 74 70 92Z'/%3E%3Cpath d='M70 78C88 78 98 64 96 48C80 48 70 60 70 78Z'/%3E%3C/g%3E%3C/svg%3E");
+    radial-gradient(circle at 10% 8%, rgba(204, 158, 62, 0.15) 0%, transparent 44%),
+    radial-gradient(circle at 88% 22%, rgba(47, 107, 63, 0.13) 0%, transparent 44%),
+    radial-gradient(circle at 18% 85%, rgba(76, 122, 82, 0.1) 0%, transparent 45%),
+    linear-gradient(165deg, rgba(252, 248, 236, 0.78) 0%, rgba(235, 238, 223, 0.72) 100%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cg fill='none' stroke='%233A6340' stroke-opacity='0.08' stroke-width='1.15'%3E%3Cpath d='M90 156V46'/%3E%3Cpath d='M90 122C66 122 52 104 54 84C74 84 90 100 90 122Z'/%3E%3Cpath d='M90 102C114 102 128 84 126 64C106 64 90 80 90 102Z'/%3E%3Cpath d='M90 76C72 76 62 62 64 46C80 46 90 58 90 76Z'/%3E%3Ccircle cx='34' cy='38' r='16' stroke='%23B89446' stroke-opacity='0.09'/%3E%3C/g%3E%3C/svg%3E");
+  background-attachment: fixed;
 }
 
 .bg-agri-buyer {
-  background-color: #f4f1ea;
+  background-color: #f2eee3;
   background-image:
-    radial-gradient(circle at 90% 10%, rgba(47, 107, 63, 0.075) 0%, transparent 42%),
-    radial-gradient(circle at 10% 80%, rgba(184, 148, 70, 0.07) 0%, transparent 42%),
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96' viewBox='0 0 96 96'%3E%3Cpath d='M0 48H96M48 0V96' stroke='%232F6B3F' stroke-opacity='0.035' stroke-width='1'/%3E%3C/svg%3E");
+    radial-gradient(circle at 90% 10%, rgba(47, 107, 63, 0.12) 0%, transparent 44%),
+    radial-gradient(circle at 12% 76%, rgba(184, 148, 70, 0.12) 0%, transparent 44%),
+    linear-gradient(180deg, rgba(249, 246, 238, 0.82) 0%, rgba(236, 234, 221, 0.74) 100%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160' viewBox='0 0 160 160'%3E%3Cg fill='none'%3E%3Cpath d='M0 80Q40 62 80 80T160 80' stroke='%232F6B3F' stroke-opacity='0.065' stroke-width='1.1'/%3E%3Cpath d='M42 128C42 104 62 86 84 86C84 108 66 128 42 128Z' stroke='%235C7563' stroke-opacity='0.075' stroke-width='1.1'/%3E%3Cpath d='M122 26L134 46L110 46Z' stroke='%23B89446' stroke-opacity='0.07' stroke-width='1'/%3E%3C/g%3E%3C/svg%3E");
+  background-attachment: fixed;
+}
+
+.bg-agri-hub {
+  background-color: #f1efe4;
+  background-image:
+    radial-gradient(circle at 14% 14%, rgba(47, 107, 63, 0.13) 0%, transparent 44%),
+    radial-gradient(circle at 86% 78%, rgba(184, 148, 70, 0.11) 0%, transparent 42%),
+    linear-gradient(170deg, rgba(248, 246, 238, 0.82) 0%, rgba(232, 238, 228, 0.76) 100%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160' viewBox='0 0 160 160'%3E%3Cg fill='none' stroke='%232F6B3F' stroke-opacity='0.065' stroke-width='1.1'%3E%3Cpath d='M20 120C50 96 110 96 140 120'/%3E%3Cpath d='M48 64C48 48 62 34 78 34C78 50 64 64 48 64Z'/%3E%3Ccircle cx='120' cy='46' r='14' stroke='%23B89446' stroke-opacity='0.075'/%3E%3C/g%3E%3C/svg%3E");
+  background-attachment: fixed;
+}
+
+.bg-agri-freshness {
+  background-color: #f2f1e6;
+  background-image:
+    radial-gradient(circle at 8% 15%, rgba(31, 110, 67, 0.13) 0%, transparent 45%),
+    radial-gradient(circle at 90% 25%, rgba(196, 154, 69, 0.12) 0%, transparent 42%),
+    radial-gradient(circle at 50% 90%, rgba(47, 107, 63, 0.09) 0%, transparent 46%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='170' height='170' viewBox='0 0 170 170'%3E%3Cg fill='none' stroke='%231F6E43' stroke-opacity='0.07' stroke-width='1.15'%3E%3Cpath d='M40 130C40 94 70 68 106 68C106 104 76 130 40 130Z'/%3E%3Cpath d='M40 130L94 78'/%3E%3Cpath d='M124 34C132 24 148 24 152 34C156 44 144 54 134 50C124 46 118 42 124 34Z' stroke='%23B89446' stroke-opacity='0.08'/%3E%3C/g%3E%3C/svg%3E");
+  background-attachment: fixed;
 }
 
 .bg-agri-watch {
-  background-color: #faf4ec;
+  background-color: #f8f0e4;
   background-image:
-    radial-gradient(circle at 15% 12%, rgba(184, 74, 57, 0.08) 0%, transparent 42%),
-    radial-gradient(circle at 88% 20%, rgba(196, 134, 43, 0.1) 0%, transparent 44%),
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' viewBox='0 0 120 120'%3E%3Cg fill='none' stroke='%238B5A2B' stroke-opacity='0.045' stroke-width='1'%3E%3Ccircle cx='60' cy='60' r='34'/%3E%3Cpath d='M36 60H84'/%3E%3C/g%3E%3C/svg%3E");
+    radial-gradient(circle at 15% 12%, rgba(184, 74, 57, 0.11) 0%, transparent 42%),
+    radial-gradient(circle at 88% 20%, rgba(196, 134, 43, 0.13) 0%, transparent 44%),
+    radial-gradient(circle at 50% 88%, rgba(47, 107, 63, 0.08) 0%, transparent 48%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='150' height='150' viewBox='0 0 150 150'%3E%3Cg fill='none' stroke='%238B5A2B' stroke-opacity='0.07' stroke-width='1.05'%3E%3Ccircle cx='75' cy='75' r='36'/%3E%3Cpath d='M45 75H105'/%3E%3Cpath d='M25 126C25 104 45 92 64 92C64 114 45 126 25 126Z' stroke='%232F6B3F' stroke-opacity='0.065'/%3E%3C/g%3E%3C/svg%3E");
+  background-attachment: fixed;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 .fluid-hero {

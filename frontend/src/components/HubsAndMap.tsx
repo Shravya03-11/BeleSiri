@@ -421,7 +421,7 @@ export function HubsAndMap({
         </div>
 
         {/* OpenStreetMap Leaflet Map + Shipment Mode Strip */}
-        <div className="flex flex-col justify-between rounded-2xl border border-[#E3DCC9] bg-[#FFFEFA] p-4 shadow-sm lg:col-span-7">
+        <div className="flex min-w-0 flex-col justify-between rounded-2xl border border-[#E3DCC9] bg-[#FFFEFA]/95 p-4 shadow-sm lg:col-span-7">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div>
               <Bilingual
@@ -454,7 +454,7 @@ export function HubsAndMap({
 
           <div
             ref={mapContainerRef}
-            className="h-[340px] w-full overflow-hidden rounded-xl border border-[#D4CCB8] bg-[#EEF2EB]"
+            className="h-[260px] w-full overflow-hidden rounded-xl border border-[#D4CCB8] bg-[#EEF2EB] sm:h-[340px]"
           />
 
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#46634D]">
