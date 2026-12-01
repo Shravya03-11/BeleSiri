@@ -11,13 +11,19 @@ from fastapi.middleware.cors import CORSMiddleware
 from db import (
     ORIGIN_HUBS,
     append_tracking_stage,
+    confirm_vision_crop,
     create_hub_booking,
     create_payment_order,
     fetch_buyer_requirements,
     fetch_buyers,
     fetch_commodities,
+    fetch_consignment_freshness_history,
+    fetch_crop_metadata,
     fetch_farmer_listings,
     fetch_farmers,
+    fetch_freshness_alerts,
+    fetch_freshness_dashboard,
+    fetch_freshness_estimate,
     fetch_hub_bookings,
     fetch_hub_by_id,
     fetch_hub_inventory,
@@ -35,6 +41,7 @@ from db import (
     fetch_quality_reports,
     fetch_tracking_timeline,
     fetch_transaction_receipt,
+    fetch_vision_results,
     get_language_preference,
     get_market_watch_preferences,
     init_db,
@@ -44,10 +51,13 @@ from db import (
     insert_farmer,
     insert_farmer_listing,
     insert_offer,
+    mark_freshness_alert_read,
     mark_market_alert_read,
     mark_notification_read,
+    reassess_listing_freshness,
     record_quality_decision,
     record_quality_inspection,
+    record_storage_condition,
     remove_farmer_listing,
     run_and_store_market_watch,
     save_market_watch_preferences,
@@ -55,7 +65,9 @@ from db import (
     set_listing_status,
     set_offer_status,
     set_order_status,
+    store_vision_analysis,
     update_hub_capacity,
+    upsert_crop_metadata,
     upsert_market_prices,
     upsert_shipment_location,
     verify_and_settle_payment,
@@ -63,6 +75,7 @@ from db import (
 from engine import (
     AVG_SPEED_KMH,
     BASE_DISPATCH_FEE_INR,
+    LOADING_BUFFER_HOURS,
     TRANSPORT_RATE_PER_KM_INR,
     evaluate_market_price_risk,
     haversine_road_km,
@@ -78,10 +91,12 @@ from models import (
     CommodityCreate,
     CommodityOut,
     ConsignmentStatusUpdate,
+    CropMetadataCreate,
     FarmerCreate,
     FarmerListingCreate,
     FarmerListingOut,
     FarmerOut,
+    FreshnessReassessIn,
     Grade,
     HubBookingCreate,
     HubBookingOut,
@@ -113,10 +128,14 @@ from models import (
     QualityInspectionOut,
     ShipmentLocationIn,
     ShipmentLocationOut,
+    StorageConditionIn,
     TrackingEventOut,
     TransactionReceiptOut,
+    VisionAnalyzeRequest,
+    VisionConfirmCropRequest,
 )
 from supply_chain import TRACKING_STAGES, get_criteria_for_commodity, recommend_hubs
+from vision_service import analyze_produce_images
 
 
 @asynccontextmanager
@@ -768,7 +787,11 @@ def create_buyer_requirement(payload: BuyerRequirementCreate):
 def get_requirement_matches():
     reqs = fetch_buyer_requirements()
     listings = fetch_farmer_listings(include_sold=False)
-    matches: List[MatchedListingOut] = []
+    fresh_cache = {
+        lot["id"]: fetch_freshness_estimate(int(lot["id"]))
+        for lot in listings
+    }
+    scored_matches: List[tuple[int, float, float, MatchedListingOut]] = []
 
     for req in reqs:
         req_crop = normalize_commodity(req["crop_name"]).lower()
@@ -786,39 +809,60 @@ def get_requirement_matches():
                 continue
 
             dist_km = haversine_road_km(req_coords["lat"], req_coords["lng"], lot["lat"], lot["lng"])
+            transit_hours = round((dist_km / AVG_SPEED_KMH) + LOADING_BUFFER_HOURS, 2)
             qty = min(float(lot["quantity_kg"]), float(req["required_quantity_kg"]))
             est_transport = round(BASE_DISPATCH_FEE_INR + (dist_km * TRANSPORT_RATE_PER_KM_INR), 2)
             gross = round(qty * float(lot["asking_rate_per_kg"]), 2)
             est_net = round(gross - est_transport - (0.5 * qty), 2)
 
-            matches.append(
-                MatchedListingOut(
-                    requirement_id=req["id"],
-                    listing_id=lot["id"],
-                    crop_name=lot["crop_name"],
-                    farmer_name=lot["farmer_name"],
-                    farmer_phone=lot["farmer_phone"],
-                    farmer_location=lot["location_name"],
-                    buyer_name=req["buyer_name"],
-                    buyer_location=req["location_name"],
-                    buyer_category=req["buyer_category"],
-                    distance_km=dist_km,
-                    farmer_rate_per_kg=lot["asking_rate_per_kg"],
-                    buyer_max_price_per_kg=req["max_price_per_kg"],
-                    available_kg=lot["quantity_kg"],
-                    required_kg=req["required_quantity_kg"],
-                    grade=Grade(lot["grade"]),
-                    estimated_transport_inr=est_transport,
-                    estimated_net_return_inr=est_net,
-                    match_reason=(
-                        f"Crop & grade match ({lot['grade']}), rate ₹{lot['asking_rate_per_kg']}/kg "
-                        f"<= max ₹{req['max_price_per_kg']}/kg, {dist_km} km apart"
+            f_info = fresh_cache.get(lot["id"])
+            fa = (f_info or {}).get("assessment") or {}
+            meta = (f_info or {}).get("crop_metadata") or {}
+            rem_min = float(fa.get("remaining_min_hours") or 48.0)
+            fresh_status = fa.get("freshness_status") or "GOOD"
+            if fresh_status == "SPOILED_REJECTED":
+                continue
+
+            feasible_note = (
+                f"Transit ~{transit_hours}h fits estimated {fa.get('estimated_usable_window_text', 'window')}"
+                if transit_hours <= max(rem_min, 4.0)
+                else f"Tight window (~{transit_hours}h transit vs {rem_min:.1f}h min window — urgent pickup advised)"
+            )
+            urgency_rank = 0 if meta.get("perishability_tier") == "ULTRA_PERISHABLE" or fresh_status in ("HIGH_SPOILAGE_RISK", "USE_OR_DISPATCH_SOON") else 1
+
+            scored_matches.append(
+                (
+                    urgency_rank,
+                    -est_net,
+                    dist_km,
+                    MatchedListingOut(
+                        requirement_id=req["id"],
+                        listing_id=lot["id"],
+                        crop_name=lot["crop_name"],
+                        farmer_name=lot["farmer_name"],
+                        farmer_phone=lot["farmer_phone"],
+                        farmer_location=lot["location_name"],
+                        buyer_name=req["buyer_name"],
+                        buyer_location=req["location_name"],
+                        buyer_category=req["buyer_category"],
+                        distance_km=dist_km,
+                        farmer_rate_per_kg=lot["asking_rate_per_kg"],
+                        buyer_max_price_per_kg=req["max_price_per_kg"],
+                        available_kg=lot["quantity_kg"],
+                        required_kg=req["required_quantity_kg"],
+                        grade=Grade(lot["grade"]),
+                        estimated_transport_inr=est_transport,
+                        estimated_net_return_inr=est_net,
+                        match_reason=(
+                            f"Grade {lot['grade']} match, rate ₹{lot['asking_rate_per_kg']}/kg <= max ₹{req['max_price_per_kg']}/kg, "
+                            f"{dist_km} km apart · {fresh_status.replace('_', ' ')}: {feasible_note}. (Estimated feasibility, not guaranteed arrival condition.)"
+                        ),
                     ),
                 )
             )
 
-    matches.sort(key=lambda m: (-m.estimated_net_return_inr, m.distance_km))
-    return matches
+    scored_matches.sort(key=lambda item: (item[0], item[1], item[2]))
+    return [m for _, _, _, m in scored_matches]
 
 
 @app.post("/api/rescue/optimize", response_model=OptimizeResponse)
@@ -1090,6 +1134,13 @@ def update_consignment_status(
     )
     if not event:
         raise HTTPException(status_code=404, detail="Failed to update tracking stage")
+    reassess_listing_freshness(
+        listing_id=listing_id,
+        stage_key=payload.stage_key,
+        actor_role=role,
+        actor_name=payload.actor_name,
+        notes=f"Freshness reassessed at supply-chain stage {payload.stage_key}",
+    )
     return TrackingEventOut(**event)
 
 
@@ -1170,3 +1221,121 @@ def get_transaction_receipt(identifier: int):
     if not rcpt:
         raise HTTPException(status_code=404, detail="Transaction receipt not found")
     return TransactionReceiptOut(**rcpt)
+
+
+# --- BeleSiri Crop Vision (ONNX CLIP CV + Defect Screening) & Freshness Monitor ---
+
+
+@app.post("/api/vision/analyze")
+def analyze_crop_vision(payload: VisionAnalyzeRequest):
+    try:
+        vision_res = analyze_produce_images(images=payload.images, crop_hint=payload.crop_hint)
+        stored = store_vision_analysis(
+            listing_id=payload.listing_id,
+            images=payload.images,
+            image_role=payload.image_role,
+            angle_labels=payload.angle_labels,
+            vision_result=vision_res,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return stored
+
+
+@app.get("/api/vision/results/{listing_id}")
+def get_vision_results(listing_id: int):
+    return fetch_vision_results(listing_id)
+
+
+@app.post("/api/vision/confirm-crop")
+def confirm_detected_crop(payload: VisionConfirmCropRequest):
+    try:
+        return confirm_vision_crop(payload.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/api/crop-metadata")
+def list_crop_metadata():
+    return fetch_crop_metadata()
+
+
+@app.post("/api/crop-metadata", status_code=201)
+def create_or_update_crop_metadata(
+    payload: CropMetadataCreate,
+    _role: str = Depends(require_roles("hub_operator")),
+):
+    return upsert_crop_metadata(payload.model_dump())
+
+
+@app.post("/api/storage/conditions", status_code=201)
+def record_listing_storage_conditions(
+    payload: StorageConditionIn,
+    _role: str = Depends(require_roles("hub_operator", "farmer")),
+):
+    try:
+        return record_storage_condition(payload.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/api/freshness/estimate/{listing_id}")
+def get_listing_freshness_estimate(listing_id: int):
+    res = fetch_freshness_estimate(listing_id)
+    if not res:
+        raise HTTPException(status_code=404, detail="Listing not found")
+    return res
+
+
+@app.post("/api/freshness/reassess")
+def trigger_freshness_reassessment(payload: FreshnessReassessIn):
+    try:
+        return reassess_listing_freshness(
+            listing_id=payload.listing_id,
+            stage_key=payload.stage_key,
+            actor_role=payload.actor_role,
+            actor_name=payload.actor_name,
+            notes=payload.notes or "Manual freshness reassessment triggered",
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/api/freshness/dashboard")
+def get_freshness_dashboard_data(
+    commodity: Optional[str] = Query(default=None),
+    hub_id: Optional[int] = Query(default=None),
+    district: Optional[str] = Query(default=None),
+    status: Optional[str] = Query(default=None),
+    days: int = Query(default=30, ge=1, le=365),
+):
+    return fetch_freshness_dashboard(
+        commodity=commodity,
+        hub_id=hub_id,
+        district=district,
+        status=status,
+        days=days,
+    )
+
+
+@app.get("/api/freshness/alerts")
+def get_freshness_alerts_feed(
+    unread_only: bool = Query(default=False),
+    commodity: Optional[str] = Query(default=None),
+):
+    return fetch_freshness_alerts(unread_only=unread_only, commodity=commodity)
+
+
+@app.patch("/api/freshness/alerts/{alert_id}/read")
+def mark_freshness_alert_as_read(alert_id: int):
+    if not mark_freshness_alert_read(alert_id):
+        raise HTTPException(status_code=404, detail="Freshness alert not found")
+    return {"read": True}
+
+
+@app.get("/api/consignments/{identifier}/freshness-history")
+def get_consignment_freshness_history(identifier: str):
+    data = fetch_consignment_freshness_history(identifier)
+    if not data:
+        raise HTTPException(status_code=404, detail="Consignment or listing not found")
+    return data

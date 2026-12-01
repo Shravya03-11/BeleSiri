@@ -396,3 +396,144 @@ def test_end_to_end_supply_chain_tracking_hub_quality_payment_receipt():
 
         # Cleanup test listing row
         client.delete(f"/api/listings/{listing_id}")
+
+
+def test_crop_vision_spinach_freshness_monitoring_and_alerts():
+    import base64
+    import io
+    import numpy as np
+    from PIL import Image
+
+    init_db()
+    with TestClient(app) as client:
+        # Verify crop metadata is genuinely crop-specific (Spinach << Potato shelf life)
+        meta_res = client.get("/api/crop-metadata")
+        assert meta_res.status_code == 200
+        metas = {m["commodity"]: m for m in meta_res.json()}
+        assert "Spinach" in metas and "Potato" in metas
+        assert metas["Spinach"]["ambient_max_hours"] < metas["Potato"]["ambient_min_hours"]
+
+        # Create a 100 kg Spinach farmer listing
+        l_res = client.post(
+            "/api/listings",
+            json={
+                "farmer_name": "E2E Spinach Farmer Gowramma",
+                "farmer_phone": "+91 98455 12345",
+                "crop_name": "Spinach",
+                "quantity_kg": 100.0,
+                "grade": "A",
+                "asking_rate_per_kg": 19.0,
+                "location_name": "Devanahalli",
+                "district": "Bengaluru Rural",
+                "hours_since_harvest": 7.0,
+                "storage_note": "Shaded wet gunny cloth",
+                "variety": "Palak Leafy",
+            },
+        )
+        assert l_res.status_code == 201
+        listing = l_res.json()
+        lid = listing["id"]
+        trk = listing["tracking_id"]
+
+        # Create realistic textured green-leaf test image & run real ONNX CLIP Vision screening
+        rng = np.random.default_rng(42)
+        arr = np.zeros((160, 160, 3), dtype=np.uint8)
+        arr[:, :, 0] = rng.integers(30, 65, size=(160, 160))
+        arr[:, :, 1] = rng.integers(120, 185, size=(160, 160))
+        arr[:, :, 2] = rng.integers(25, 55, size=(160, 160))
+        buf = io.BytesIO()
+        Image.fromarray(arr).save(buf, format="JPEG")
+        img_b64 = "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+
+        vis_res = client.post(
+            "/api/vision/analyze",
+            json={
+                "images": [img_b64],
+                "crop_hint": "Spinach",
+                "listing_id": lid,
+                "image_role": "farmer_upload",
+                "angle_labels": ["Top Crate View"],
+            },
+        )
+        assert vis_res.status_code == 200
+        vis = vis_res.json()
+        assert vis["preliminary_screening_only"] is True
+        assert vis["model_name"] == "Xenova/clip-vit-base-patch32"
+        assert 0.0 <= vis["confidence"] <= 1.0
+        assert "internal rot" in vis["disclaimer"].lower()
+        assert vis["evaluation_criteria"]["group"] == "Spinach"
+
+        # Farmer confirms crop (can also correct) & records harvest details
+        conf_res = client.post(
+            "/api/vision/confirm-crop",
+            json={
+                "recognition_id": vis["recognition_id"],
+                "listing_id": lid,
+                "confirmed_crop": "Spinach",
+                "variety": "Palak / Desi Leafy Spinach",
+                "maturity_stage": "Tender Harvest",
+                "packaging_type": "Damp perforated crate",
+            },
+        )
+        assert conf_res.status_code == 200
+        assert conf_res.json()["confirmed_crop"] == "Spinach"
+
+        # Initial freshness estimate before storage temperature shows wider uncertainty
+        est1 = client.get(f"/api/freshness/estimate/{lid}").json()
+        assert est1["assessment"]["confidence_level"] in ("LOW", "MEDIUM")
+        assert len(est1["assessment"]["missing_inputs"]) >= 1
+
+        # Record cold storage condition -> confidence improves & window expands
+        st_res = client.post(
+            "/api/storage/conditions",
+            headers={"X-BeleSiri-Role": "hub_operator"},
+            json={
+                "listing_id": lid,
+                "hub_id": 2,
+                "storage_type": "Hydro-cooled cold room",
+                "temperature_c": 3.0,
+                "humidity_pct": 95.0,
+                "packaging_type": "Perforated crate",
+                "sensor_or_manual": "SENSOR_LIVE",
+                "recorded_by": "Kavitha Hegde",
+            },
+        )
+        assert st_res.status_code == 201
+        est2 = st_res.json()["freshness"]
+        assert est2["remaining_max_hours"] > est1["assessment"]["remaining_max_hours"]
+
+        # Hub operator records physical inspection -> unified AI vs Human vs Buyer comparison populates
+        qc_res = client.post(
+            "/api/quality/inspect",
+            headers={"X-BeleSiri-Role": "hub_operator"},
+            json={
+                "listing_id": lid,
+                "hub_id": 2,
+                "commodity": "Spinach",
+                "quantity_received_kg": 100.0,
+                "condition": "Crisp green bundles",
+                "freshness": "High",
+                "size_uniformity": "Uniform",
+                "colour_appearance": "Deep green",
+                "visible_damage_pct": 1.5,
+                "spoilage_pct": 0.5,
+                "inspector_name": "Kavitha Hegde",
+            },
+        )
+        assert qc_res.status_code == 201
+
+        est3 = client.get(f"/api/freshness/estimate/{lid}").json()
+        assert est3["comparison"]["ai_preliminary"] is not None
+        assert est3["comparison"]["human_hub_inspection"]["assigned_grade"] == "A"
+        assert est3["assessment"]["confidence_level"] == "HIGH"
+
+        # Freshness Dashboard, Alerts & Consignment Freshness History persist cleanly
+        dash = client.get("/api/freshness/dashboard?commodity=Spinach").json()
+        assert dash["kpis"]["total_active_consignments"] >= 1
+        assert any(c["listing_id"] == lid for c in dash["consignments"])
+
+        hist = client.get(f"/api/consignments/{trk}/freshness-history").json()
+        assert len(hist["freshness_assessments"]) >= 3
+        assert len(hist["inspection_history"]) >= 2
+
+        client.delete(f"/api/listings/{lid}")

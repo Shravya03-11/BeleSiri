@@ -8,6 +8,7 @@ import {
   Filter,
   Handshake,
   IndianRupee,
+  Leaf,
   MapPin,
   Phone,
   RefreshCw,
@@ -28,6 +29,7 @@ import {
   type PaymentRecord,
 } from '../api/client'
 import { Bilingual, CountUpNumber } from './Bilingual'
+import { FreshnessMonitorPanel } from './FreshnessMonitorPanel'
 import { HubsAndMap } from './HubsAndMap'
 import { QualityReportModal } from './QualityReportModal'
 import { TrackProduceTimeline } from './TrackProduceTimeline'
@@ -78,6 +80,7 @@ export function BuyerPortal() {
   const [marketPrices, setMarketPrices] = useState<MarketPriceRecord[]>([])
   const [payments, setPayments] = useState<PaymentRecord[]>([])
   const [qualityListingId, setQualityListingId] = useState<number | null>(null)
+  const [freshnessListingId, setFreshnessListingId] = useState<number | null>(null)
   const [payOrder, setPayOrder] = useState<OrderRecord | null>(null)
   const [trackIdentifier, setTrackIdentifier] = useState<string | number | null>(null)
   const [loading, setLoading] = useState(true)
@@ -667,6 +670,15 @@ export function BuyerPortal() {
                             inline
                             knClassName="text-white/85"
                           />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setFreshnessListingId(lot.id)}
+                          className="inline-flex items-center justify-center gap-1 rounded-xl border border-[#2F6B3F] bg-[#EEF6EE] px-2.5 py-2 text-[11px] font-semibold text-[#1F6E43]"
+                        >
+                          <Leaf className="h-3.5 w-3.5" />
+                          Freshness
                         </button>
 
                         <button
@@ -1542,6 +1554,20 @@ export function BuyerPortal() {
         onClose={() => setQualityListingId(null)}
         onDecisionSaved={() => void loadWorkspace()}
       />
+
+      {freshnessListingId && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#1B3B24]/45 p-4 backdrop-blur-sm">
+          <div className="max-h-[92vh] w-full max-w-3xl overflow-y-auto">
+            <FreshnessMonitorPanel
+              listingId={freshnessListingId}
+              role="buyer"
+              actorName={offerBuyerName}
+              onClose={() => setFreshnessListingId(null)}
+              onUpdated={() => void loadWorkspace()}
+            />
+          </div>
+        </div>
+      )}
 
       <UpiPaymentModal
         order={payOrder}

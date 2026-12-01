@@ -283,6 +283,8 @@ export interface CreateFarmerListingPayload {
   harvest_date?: string
   hours_since_harvest: number
   storage_note?: string
+  variety?: string
+  packaging_type?: string
   photo_data_url?: string
 }
 
@@ -961,4 +963,335 @@ export const api = {
   getPaymentsHistory: () => request<PaymentRecord[]>('/api/payments/history'),
   getTransactionReceipt: (identifier: number) =>
     request<TransactionReceiptRecord>(`/api/transactions/${identifier}/receipt`),
+
+  // BeleSiri Crop Vision & Freshness Monitor
+  analyzeCropVision: (payload: {
+    images: string[]
+    crop_hint?: string
+    listing_id?: number | null
+    image_role?: 'farmer_upload' | 'hub_inspection'
+    angle_labels?: string[]
+  }) =>
+    request<CropVisionAnalysisResult>('/api/vision/analyze', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getVisionResults: (listingId: number) =>
+    request<VisionHistoryBundle>(`/api/vision/results/${listingId}`),
+  confirmVisionCrop: (payload: {
+    recognition_id?: number | null
+    listing_id: number
+    confirmed_crop: string
+    variety?: string
+    harvest_datetime?: string
+    maturity_stage?: string
+    packaging_type?: string
+  }) =>
+    request<{
+      listing_id: number
+      confirmed_crop: string
+      farmer_corrected: boolean
+      freshness: FreshnessAssessment
+    }>('/api/vision/confirm-crop', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getCropMetadata: () => request<CropMetadataRecord[]>('/api/crop-metadata'),
+  recordStorageConditions: (
+    payload: {
+      listing_id: number
+      hub_id?: number | null
+      storage_type: string
+      temperature_c?: number | null
+      humidity_pct?: number | null
+      packaging_type?: string
+      sensor_or_manual?: 'SENSOR_LIVE' | 'MANUAL_LOGGED'
+      recorded_by?: string
+      notes?: string
+    },
+    role: 'hub_operator' | 'farmer' = 'hub_operator'
+  ) =>
+    request<{ storage_condition: StorageConditionRecord; freshness: FreshnessAssessment }>(
+      '/api/storage/conditions',
+      {
+        method: 'POST',
+        headers: roleHeader(role),
+        body: JSON.stringify(payload),
+      }
+    ),
+  getFreshnessEstimate: (listingId: number) =>
+    request<FreshnessEstimateBundle>(`/api/freshness/estimate/${listingId}`),
+  reassessFreshness: (payload: {
+    listing_id: number
+    stage_key?: string
+    actor_role?: string
+    actor_name?: string
+    notes?: string
+  }) =>
+    request<FreshnessAssessment>('/api/freshness/reassess', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getFreshnessDashboard: (params?: {
+    commodity?: string
+    hubId?: number | null
+    district?: string
+    status?: string
+    days?: number
+  }) => {
+    const qs = new URLSearchParams()
+    if (params?.commodity) qs.set('commodity', params.commodity)
+    if (params?.hubId) qs.set('hub_id', String(params.hubId))
+    if (params?.district) qs.set('district', params.district)
+    if (params?.status) qs.set('status', params.status)
+    if (params?.days) qs.set('days', String(params.days))
+    const q = qs.toString()
+    return request<FreshnessDashboardResponse>(`/api/freshness/dashboard${q ? `?${q}` : ''}`)
+  },
+  getFreshnessAlerts: (unreadOnly = false, commodity?: string) => {
+    const qs = new URLSearchParams({ unread_only: String(unreadOnly) })
+    if (commodity) qs.set('commodity', commodity)
+    return request<SpoilageAlertRecord[]>(`/api/freshness/alerts?${qs.toString()}`)
+  },
+  markFreshnessAlertRead: (alertId: number) =>
+    request<{ read: boolean }>(`/api/freshness/alerts/${alertId}/read`, { method: 'PATCH' }),
+  getConsignmentFreshnessHistory: (identifier: string | number) =>
+    request<ConsignmentFreshnessHistory>(
+      `/api/consignments/${encodeURIComponent(String(identifier))}/freshness-history`
+    ),
+}
+
+export interface CropVisionCandidate {
+  commodity: string
+  confidence: number
+  confidence_pct: number
+}
+
+export interface CropVisionAnalysisResult {
+  recognition_id?: number
+  defect_report_id?: number
+  model_name: string
+  model_version: string
+  runtime: string
+  analyzed_at: string
+  preliminary_screening_only: boolean
+  detected_crop: string
+  evaluated_for_crop: string
+  detected_variety: string
+  confidence: number
+  confidence_pct: number
+  candidate_crops: CropVisionCandidate[]
+  secondary_commodities: { commodity: string; confidence: number }[]
+  multi_commodity_signal: number
+  uncertain: boolean
+  manual_inspection_recommended: boolean
+  recommendation: string
+  visible_condition: string
+  estimated_visual_quality: string
+  preliminary_grade: 'A' | 'B' | 'C' | null
+  visible_defects: string[]
+  estimated_damage_pct: number | null
+  evaluation_criteria: { group: string; parameters_checked: string[] }
+  pixel_metrics: Record<string, unknown>
+  disclaimer: string
+}
+
+export interface VisionHistoryBundle {
+  listing_id: number
+  images: {
+    id: number
+    listing_id: number | null
+    image_role: string
+    angle_label: string
+    image_data_url: string
+    width: number
+    height: number
+    uploaded_at: string
+  }[]
+  recognition_results: Record<string, unknown>[]
+  defect_reports: Record<string, unknown>[]
+  latest_ai_recognition: Record<string, unknown> | null
+  latest_ai_defect: Record<string, unknown> | null
+  latest_human_inspection: QualityInspectionReport | null
+}
+
+export interface CropMetadataRecord {
+  id: number
+  commodity: string
+  variety: string
+  category: string
+  ambient_min_hours: number
+  ambient_max_hours: number
+  cold_min_hours: number
+  cold_max_hours: number
+  recommended_temp_min_c: number
+  recommended_temp_max_c: number
+  recommended_humidity_min_pct: number
+  recommended_humidity_max_pct: number
+  storage_type: string
+  perishability_tier: string
+  respiration_behavior: string
+  source_reference: string
+  conditions_and_limitations: string
+}
+
+export interface StorageConditionRecord {
+  id: number
+  listing_id: number
+  hub_id: number | null
+  storage_type: string
+  temperature_c: number | null
+  humidity_pct: number | null
+  packaging_type: string
+  sensor_or_manual: 'SENSOR_LIVE' | 'MANUAL_LOGGED'
+  recorded_by: string
+  notes: string
+  recorded_at: string
+}
+
+export type FreshnessStatus =
+  | 'FRESH'
+  | 'GOOD'
+  | 'FRESHNESS_DECLINING'
+  | 'USE_OR_DISPATCH_SOON'
+  | 'HIGH_SPOILAGE_RISK'
+  | 'SPOILED_REJECTED'
+
+export interface FreshnessAssessment {
+  id?: number
+  listing_id: number
+  stage_key: string
+  remaining_min_hours: number
+  remaining_max_hours: number
+  estimated_usable_window_text: string
+  freshness_status: FreshnessStatus
+  spoilage_risk: string
+  confidence_level: 'LOW' | 'MEDIUM' | 'HIGH'
+  deteriorating_faster: boolean
+  recommended_action: string
+  inputs_used: string[]
+  missing_inputs: string[]
+  explanation: string
+  assessed_at: string
+}
+
+export interface FreshnessEstimateBundle {
+  listing: FarmerListing
+  crop_metadata: CropMetadataRecord
+  harvest_record: {
+    id: number
+    listing_id: number
+    crop_name: string
+    variety: string
+    harvest_datetime: string
+    listed_datetime: string
+    collection_datetime: string
+    maturity_stage: string
+    packaging_type: string
+    notes: string
+  } | null
+  storage_condition: StorageConditionRecord | null
+  assessment: FreshnessAssessment
+  comparison: {
+    ai_preliminary: {
+      detected_crop: string
+      preliminary_grade: string | null
+      visible_condition: string | null
+      confidence_pct: number
+      analyzed_at: string
+      disclaimer: string
+    } | null
+    human_hub_inspection: {
+      inspection_code: string
+      hub_name: string
+      assigned_grade: string
+      freshness: string
+      spoilage_pct: number
+      inspector_name: string
+      inspected_at: string
+    } | null
+    buyer_acceptance: {
+      decision: string
+      reason: string
+    } | null
+  }
+  alerts: SpoilageAlertRecord[]
+}
+
+export interface SpoilageAlertRecord {
+  id: number
+  listing_id: number
+  tracking_id: string
+  commodity: string
+  alert_type: string
+  severity: 'CRITICAL' | 'HIGH' | 'MODERATE'
+  freshness_status: FreshnessStatus
+  reason: string
+  recommended_action: string
+  data_snapshot: Record<string, unknown>
+  is_read: boolean
+  created_at: string
+}
+
+export interface FreshnessDashboardConsignment {
+  listing_id: number
+  tracking_id: string
+  farmer_name: string
+  commodity: string
+  quantity_kg: number
+  district: string
+  hub_id: number | null
+  hub_name: string
+  grade: string
+  human_inspected: boolean
+  current_stage: string
+  is_demo: boolean
+  freshness_status: FreshnessStatus
+  spoilage_risk: string
+  estimated_usable_window_text: string
+  confidence_level: string
+  deteriorating_faster: boolean
+  recommended_action: string
+  missing_storage_info: boolean
+  temperature_c: number | null
+  humidity_pct: number | null
+  assessed_at: string
+}
+
+export interface FreshnessDashboardResponse {
+  kpis: {
+    total_active_consignments: number
+    fresh_consignments: number
+    urgent_dispatch_consignments: number
+    high_spoilage_risk_consignments: number
+    recently_inspected_count: number
+    missing_storage_info_count: number
+    avg_listing_to_collection_hours: number | null
+  }
+  freshness_by_crop: {
+    commodity: string
+    total_lots: number
+    fresh_or_good: number
+    urgent_or_risk: number
+  }[]
+  consignments: FreshnessDashboardConsignment[]
+  alerts: SpoilageAlertRecord[]
+}
+
+export interface ConsignmentFreshnessHistory {
+  listing_id: number
+  tracking_id: string
+  freshness_assessments: FreshnessAssessment[]
+  inspection_history: {
+    id: number
+    listing_id: number
+    event_source: string
+    actor_role: string
+    actor_name: string
+    summary: string
+    grade_snapshot: string
+    details: Record<string, unknown>
+    created_at: string
+  }[]
+  storage_logs: StorageConditionRecord[]
 }

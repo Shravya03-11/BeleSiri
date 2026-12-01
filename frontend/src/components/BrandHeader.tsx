@@ -1,9 +1,9 @@
-import { AlertTriangle, ArrowLeft, LineChart, Sprout, Store, Warehouse } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, Leaf, LineChart, Sprout, Store, Warehouse } from 'lucide-react'
 import { Bilingual } from './Bilingual'
 import { LogoMark } from './LogoMark'
 
 export type UserRole = 'landing' | 'farmer' | 'buyer' | 'hub_operator'
-export type ActiveView = 'portal' | 'intelligence' | 'market-watch'
+export type ActiveView = 'portal' | 'intelligence' | 'freshness' | 'market-watch'
 
 interface BrandHeaderProps {
   role: UserRole
@@ -104,6 +104,26 @@ export function BrandHeader({
                     inline
                     knClassName={
                       activeView === 'intelligence' ? 'text-white/85' : 'text-[#4A6852]'
+                    }
+                  />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onSelectView('freshness')}
+                  className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition active:scale-[0.98] ${
+                    activeView === 'freshness'
+                      ? 'bg-[#2F6B3F] text-white'
+                      : 'border border-[#D4CCB8] bg-white text-[#1B3B24] hover:border-[#2F6B3F]'
+                  }`}
+                >
+                  <Leaf className="h-3.5 w-3.5" />
+                  <Bilingual
+                    en="Freshness Intelligence"
+                    kn="ತಾಜಾತನ ವಿಶ್ಲೇಷಣೆ"
+                    inline
+                    knClassName={
+                      activeView === 'freshness' ? 'text-white/85' : 'text-[#4A6852]'
                     }
                   />
                 </button>

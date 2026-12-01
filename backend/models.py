@@ -234,6 +234,7 @@ class OptimizeRequest(BaseModel):
     hours_since_harvest: float = Field(ge=0, le=240, default=4.0)
     rejected_buyer_ids: List[int] = Field(default_factory=list)
     extra_delay_hours: float = Field(ge=0, le=72, default=0.0)
+    remaining_freshness_override_hours: Optional[float] = Field(default=None, ge=0.0)
 
 
 class CostBreakdown(BaseModel):
@@ -313,6 +314,8 @@ class FarmerListingCreate(BaseModel):
     harvest_date: str = Field(default="", max_length=40)
     hours_since_harvest: float = Field(ge=0, le=240, default=2.0)
     storage_note: str = Field(default="", max_length=160)
+    variety: str = Field(default="", max_length=80)
+    packaging_type: str = Field(default="", max_length=80)
     photo_data_url: str = Field(default="")
 
 
@@ -674,3 +677,63 @@ class TransactionReceiptOut(BaseModel):
     gateway_mode: str
     is_simulated: bool
     issued_at: str
+
+
+# --- AI Crop Vision & Crop-Specific Freshness Monitor Schemas ---
+
+
+class VisionAnalyzeRequest(BaseModel):
+    images: List[str] = Field(min_length=1, max_length=4)
+    crop_hint: Optional[str] = Field(default=None, max_length=60)
+    listing_id: Optional[int] = None
+    image_role: str = Field(default="farmer_upload", pattern="^(farmer_upload|hub_inspection)$")
+    angle_labels: List[str] = Field(default_factory=list)
+
+
+class VisionConfirmCropRequest(BaseModel):
+    recognition_id: Optional[int] = None
+    listing_id: int
+    confirmed_crop: str = Field(min_length=2, max_length=60)
+    variety: str = Field(default="", max_length=80)
+    harvest_datetime: Optional[str] = None
+    maturity_stage: str = Field(default="Market Mature", max_length=60)
+    packaging_type: str = Field(default="", max_length=80)
+
+
+class CropMetadataCreate(BaseModel):
+    commodity: str = Field(min_length=2, max_length=60)
+    variety: str = Field(default="Standard", max_length=80)
+    category: str = Field(default="Vegetables", max_length=40)
+    ambient_min_hours: float = Field(gt=0, default=48.0)
+    ambient_max_hours: float = Field(gt=0, default=96.0)
+    cold_min_hours: float = Field(gt=0, default=168.0)
+    cold_max_hours: float = Field(gt=0, default=336.0)
+    recommended_temp_min_c: float = 4.0
+    recommended_temp_max_c: float = 12.0
+    recommended_humidity_min_pct: float = 85.0
+    recommended_humidity_max_pct: float = 95.0
+    storage_type: str = Field(default="Ventilated clean crates", max_length=120)
+    perishability_tier: str = Field(default="PERISHABLE")
+    respiration_behavior: str = Field(default="Standard post-harvest produce handling.")
+    source_reference: str = Field(default="Agronomy Reference Entry")
+    conditions_and_limitations: str = Field(default="Actual life varies with field heat and bruising.")
+
+
+class StorageConditionIn(BaseModel):
+    listing_id: int
+    hub_id: Optional[int] = None
+    storage_type: str = Field(min_length=2, max_length=120)
+    temperature_c: Optional[float] = Field(default=None, ge=-5.0, le=55.0)
+    humidity_pct: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+    packaging_type: str = Field(default="Ventilated plastic crates", max_length=100)
+    sensor_or_manual: str = Field(default="MANUAL_LOGGED", pattern="^(SENSOR_LIVE|MANUAL_LOGGED)$")
+    recorded_by: str = Field(default="Hub Operator", max_length=80)
+    notes: str = Field(default="", max_length=200)
+
+
+class FreshnessReassessIn(BaseModel):
+    listing_id: int
+    stage_key: Optional[str] = None
+    actor_role: str = Field(default="hub_operator", max_length=40)
+    actor_name: str = Field(default="BeleSiri Monitor", max_length=80)
+    notes: str = Field(default="", max_length=200)

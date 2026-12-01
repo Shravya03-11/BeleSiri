@@ -4,6 +4,7 @@ import {
   CalendarClock,
   Camera,
   ClipboardCheck,
+  Leaf,
   MapPin,
   Radio,
   RefreshCw,
@@ -18,8 +19,11 @@ import {
   type HubInventoryItem,
   type HubStatus,
   type QualityInspectionReport,
+  type VisionHistoryBundle,
 } from '../api/client'
 import { Bilingual } from './Bilingual'
+import { CropVisionCard } from './CropVisionCard'
+import { FreshnessMonitorPanel } from './FreshnessMonitorPanel'
 import { HubsAndMap } from './HubsAndMap'
 import { QualityReportModal } from './QualityReportModal'
 import { TrackProduceTimeline } from './TrackProduceTimeline'
@@ -62,6 +66,7 @@ export function HubOperatorPortal() {
   const [qcNotes, setQcNotes] = useState('')
   const [qcPhoto, setQcPhoto] = useState('')
   const [criteriaPreview, setCriteriaPreview] = useState<Record<string, unknown> | null>(null)
+  const [visionBundle, setVisionBundle] = useState<VisionHistoryBundle | null>(null)
   const [submittingQc, setSubmittingQc] = useState(false)
 
   // Shipment Location Form State
@@ -116,6 +121,10 @@ export function HubOperatorPortal() {
       .getQualityCriteria(selectedListing.crop_name)
       .then((res) => setCriteriaPreview(res.criteria))
       .catch(() => setCriteriaPreview(null))
+    api
+      .getVisionResults(selectedListing.id)
+      .then(setVisionBundle)
+      .catch(() => setVisionBundle(null))
   }, [selectedListing?.id, selectedListing?.crop_name])
 
   const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -297,6 +306,7 @@ export function HubOperatorPortal() {
 
         {/* TAB 1: QUALITY INSPECTION & GRADING */}
         {tab === 'inspect' && (
+          <div className="space-y-6">
           <div className="grid gap-6 lg:grid-cols-12">
             <form
               onSubmit={handleSubmitInspection}
@@ -552,6 +562,57 @@ export function HubOperatorPortal() {
                 ))}
               </div>
             </div>
+          </div>
+
+          {selectedListing && (
+            <div className="space-y-5">
+              {/* Compare Initial Farmer Photos & AI Screening vs New Hub Inspection */}
+              <div className="rounded-2xl border border-[#E3DCC9] bg-[#FFFEFA] p-5 shadow-sm">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Leaf className="h-4 w-4 text-[#2F6B3F]" />
+                    <Bilingual
+                      en={`AI Screening, Farmer Photos & Hub Re-Inspection · ${selectedListing.tracking_id || `#${selectedListing.id}`}`}
+                      kn="ಎಐ ಪ್ರಾಥಮಿಕ ವರದಿ, ರೈತರ ಫೋಟೋ ಮತ್ತು ಕೇಂದ್ರದ ಮರುಪರಿಶೀಲನೆ"
+                      enClassName="text-sm font-bold text-[#1B3B24]"
+                      knClassName="text-[11px]"
+                    />
+                  </div>
+                </div>
+
+                {visionBundle && visionBundle.images.length > 0 && (
+                  <div className="mb-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                    {visionBundle.images.map((img) => (
+                      <div key={img.id} className="overflow-hidden rounded-xl border border-[#D4CCB8] bg-[#FAF8F2]">
+                        <img src={img.image_data_url} alt={img.angle_label} className="h-24 w-full object-cover" />
+                        <div className="px-2 py-1 text-[10px] text-[#46634D]">
+                          <strong className="text-[#1B3B24]">{img.image_role === 'farmer_upload' ? 'Farmer Upload' : 'Hub Inspection'}</strong>
+                          <div>{img.angle_label}</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <CropVisionCard
+                  listingId={selectedListing.id}
+                  imageRole="hub_inspection"
+                  initialCropHint={selectedListing.crop_name}
+                  onResultReady={(_res, firstImg) => {
+                    if (firstImg) setQcPhoto(firstImg)
+                    void api.getVisionResults(selectedListing.id).then(setVisionBundle).catch(() => {})
+                  }}
+                />
+              </div>
+
+              <FreshnessMonitorPanel
+                listingId={selectedListing.id}
+                role="hub_operator"
+                actorName={inspectorName}
+                onUpdated={() => void loadAll()}
+              />
+            </div>
+          )}
           </div>
         )}
 

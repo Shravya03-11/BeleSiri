@@ -4,6 +4,7 @@ import math
 from typing import Any, Dict, List
 
 from db import ORIGIN_HUBS
+from freshness_engine import SEED_CROP_METADATA, resolve_metadata_for_crop
 from market_service import normalize_commodity
 from models import (
     BuyerAllocation,
@@ -118,16 +119,27 @@ def optimize_rescue(req: OptimizeRequest, buyers: List[Dict[str, Any]]) -> Optim
       Net Return = Gross Value - Transport Cost - Handling Cost - Commission (- Spoilage)
     """
     comm_key = normalize_commodity(req.commodity).lower()
-    cfg = COMMODITY_CONFIG.get(comm_key, COMMODITY_CONFIG["chrysanthemum"])
+    crop_meta = resolve_metadata_for_crop(req.commodity, SEED_CROP_METADATA)
+    cfg = COMMODITY_CONFIG.get(
+        comm_key,
+        {
+            "base_shelf_life_hours": float(crop_meta.get("ambient_max_hours", 72.0)),
+            "harvest_pack_cost_per_kg": 2.0,
+            "local_mandi_spot_per_kg": 8.0,
+        },
+    )
     origin = ORIGIN_HUBS.get(req.origin_hub, ORIGIN_HUBS["Chikkaballapur"])
     origin_lat, origin_lng = float(origin["lat"]), float(origin["lng"])
 
-    rem_shelf_life = max(
-        0.0,
-        (cfg["base_shelf_life_hours"] * GRADE_SHELF_MULTIPLIER[req.grade])
-        - req.hours_since_harvest
-        - req.extra_delay_hours,
-    )
+    if req.remaining_freshness_override_hours is not None:
+        rem_shelf_life = max(0.0, float(req.remaining_freshness_override_hours) - req.extra_delay_hours)
+    else:
+        rem_shelf_life = max(
+            0.0,
+            (cfg["base_shelf_life_hours"] * GRADE_SHELF_MULTIPLIER[req.grade])
+            - req.hours_since_harvest
+            - req.extra_delay_hours,
+        )
 
     local_mandi_net_per_kg = round(cfg["local_mandi_spot_per_kg"] - cfg["harvest_pack_cost_per_kg"], 2)
     local_mandi_total_net = round(local_mandi_net_per_kg * req.quantity_kg, 2)
@@ -240,7 +252,7 @@ def optimize_rescue(req: OptimizeRequest, buyers: List[Dict[str, Any]]) -> Optim
         reasons = [
             f"Accepts Grade {req.grade.value} ({buyer['buyer_type']})",
             f"{dist_km} km from {req.origin_hub} (~{transit_hours}h transit)",
-            f"{urgency_label}: {residual_after_transit:.1f}h usable life left on arrival",
+            f"{urgency_label}: {residual_after_transit:.1f}h estimated usable window left on arrival ({crop_meta['perishability_tier']})",
             f"Capacity {int(cap_kg)} kg covers {int(alloc_kg)} kg lot",
             f"Est. net ₹{net_per_kg}/kg after ₹{transport_per_kg}/kg transport, ₹{handling_per_kg}/kg handling & {int(commission_pct * 100)}% commission",
         ]

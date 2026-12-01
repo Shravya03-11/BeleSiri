@@ -40,6 +40,8 @@ import {
   type PaymentRecord,
 } from '../api/client'
 import { Bilingual, CountUpNumber } from './Bilingual'
+import { CropVisionCard } from './CropVisionCard'
+import { FreshnessMonitorPanel } from './FreshnessMonitorPanel'
 import { HubsAndMap } from './HubsAndMap'
 import { QualityReportModal } from './QualityReportModal'
 import { TrackProduceTimeline } from './TrackProduceTimeline'
@@ -51,6 +53,7 @@ type ListingFilter = 'all' | 'active' | 'matched' | 'pending_offers' | 'sold' | 
 const CROP_PRESETS = [
   { value: 'Chrysanthemum', en: 'Chrysanthemum', kn: 'ಸೇವಂತಿಗೆ', icon: Flower2 },
   { value: 'Tomato', en: 'Tomatoes', kn: 'ಟೊಮೆಟೊ', icon: CircleDot },
+  { value: 'Spinach', en: 'Spinach', kn: 'ಪಾಲಕ್ ಸೊಪ್ಪು', icon: Leaf },
   { value: 'Marigold', en: 'Marigold', kn: 'ಚೆಂಡು ಹೂವು', icon: Sun },
   { value: 'Jasmine', en: 'Jasmine', kn: 'ಮಲ್ಲಿಗೆ', icon: Flower },
   { value: 'Onion', en: 'Onions', kn: 'ಈರುಳ್ಳಿ', icon: Sprout },
@@ -92,6 +95,9 @@ export function FarmerPortal({
   const [payments, setPayments] = useState<PaymentRecord[]>([])
   const [trackTargetId, setTrackTargetId] = useState<string | number | null>(null)
   const [qualityModalListingId, setQualityModalListingId] = useState<number | null>(null)
+  const [freshnessModalListingId, setFreshnessModalListingId] = useState<number | null>(null)
+  const [visionRecId, setVisionRecId] = useState<number | null>(null)
+  const [visionVariety, setVisionVariety] = useState('')
 
   // Add Produce Form state
   const [cropName, setCropName] = useState('Chrysanthemum')
@@ -257,8 +263,23 @@ export function FarmerPortal({
         harvest_date: `${harvestDate} ${harvestTime}`,
         hours_since_harvest: Number(hoursSinceHarvest) || 2,
         storage_note: storageNote.trim(),
+        variety: visionVariety,
         photo_data_url: photoDataUrl,
       })
+
+      if (visionRecId) {
+        await api
+          .confirmVisionCrop({
+            recognition_id: visionRecId,
+            listing_id: created.id,
+            confirmed_crop: finalCrop,
+            variety: visionVariety,
+            harvest_datetime: `${harvestDate}T${harvestTime || '08:00'}`,
+            packaging_type: storageNote.trim() || 'Ventilated crates',
+          })
+          .catch(() => {})
+        setVisionRecId(null)
+      }
 
       setListings((prev) => [created, ...prev])
       setBannerMsg({
@@ -654,12 +675,27 @@ export function FarmerPortal({
 
       {/* TAB 1: ADD PRODUCE */}
       {activeTab === 'add' && (
-        <section className="animate-page-reveal rounded-2xl border border-[#DCE5DA] bg-white p-6 shadow-xs">
+        <section className="animate-page-reveal space-y-5 rounded-2xl border border-[#DCE5DA] bg-white p-6 shadow-xs">
           <Bilingual
             en="Add Your Produce"
             kn="ನಿಮ್ಮ ಬೆಳೆ ಸೇರಿಸಿ"
             enClassName="fluid-h1 font-semibold text-[#1B3B24]"
             knClassName="text-xs font-medium text-[#2F6B3F]"
+          />
+
+          <CropVisionCard
+            initialCropHint={cropName}
+            onResultReady={(res, firstImg) => {
+              if (res.recognition_id) setVisionRecId(res.recognition_id)
+              if (res.detected_variety) setVisionVariety(res.detected_variety)
+              if (firstImg) setPhotoDataUrl(firstImg)
+              if (res.preliminary_grade) setGrade(res.preliminary_grade)
+            }}
+            onCropConfirmed={(confirmed, res) => {
+              setCropName(confirmed)
+              if (res.recognition_id) setVisionRecId(res.recognition_id)
+              if (res.preliminary_grade) setGrade(res.preliminary_grade)
+            }}
           />
 
           <form
@@ -1414,6 +1450,13 @@ export function FarmerPortal({
                         </button>
                         <button
                           type="button"
+                          onClick={() => setFreshnessModalListingId(item.id)}
+                          className="rounded-lg border border-[#2F6B3F] bg-[#EEF6EE] px-3 py-1.5 text-xs font-semibold text-[#1F6E43]"
+                        >
+                          Freshness · ತಾಜಾತನ
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => setQualityModalListingId(item.id)}
                           className="rounded-lg border border-[#D4CCB8] bg-white px-3 py-1.5 text-xs font-semibold text-[#1B3B24]"
                         >
@@ -1677,6 +1720,20 @@ export function FarmerPortal({
         onClose={() => setQualityModalListingId(null)}
         onDecisionSaved={() => void refreshAll()}
       />
+
+      {freshnessModalListingId && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#1B3B24]/45 p-4 backdrop-blur-sm">
+          <div className="max-h-[92vh] w-full max-w-3xl overflow-y-auto">
+            <FreshnessMonitorPanel
+              listingId={freshnessModalListingId}
+              role="farmer"
+              actorName={farmerName || 'Farmer'}
+              onClose={() => setFreshnessModalListingId(null)}
+              onUpdated={() => void refreshAll()}
+            />
+          </div>
+        </div>
+      )}
 
       <VoiceAssistant onApplyDraft={handleVoiceDraft} />
     </main>

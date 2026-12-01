@@ -3,6 +3,7 @@ import { api } from './api/client'
 import { BrandHeader, type ActiveView, type UserRole } from './components/BrandHeader'
 import { BuyerPortal } from './components/BuyerPortal'
 import { FarmerPortal } from './components/FarmerPortal'
+import { FreshnessIntelligenceDashboard } from './components/FreshnessIntelligenceDashboard'
 import { HeroLanding } from './components/HeroLanding'
 import { HubOperatorPortal } from './components/HubOperatorPortal'
 import { MarketIntelligence } from './components/MarketIntelligence'
@@ -84,6 +85,10 @@ export function App() {
           initialCommodity={intelCommodity}
           onFindBuyersForCrop={(comm) => openBuyersForCrop(comm)}
         />
+      )}
+
+      {role !== 'landing' && activeView === 'freshness' && (
+        <FreshnessIntelligenceDashboard role={role} />
       )}
 
       {role !== 'landing' && activeView === 'market-watch' && (

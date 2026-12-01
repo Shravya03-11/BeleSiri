@@ -7,6 +7,12 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from freshness_engine import (
+    SEED_CROP_METADATA,
+    calculate_freshness_assessment,
+    evaluate_freshness_alerts,
+    resolve_metadata_for_crop,
+)
 from market_service import normalize_commodity
 from market_watch import DEFAULT_THRESHOLDS, evaluate_market_watch_alerts
 from supply_chain import (
@@ -597,6 +603,147 @@ def init_db() -> None:
                 is_simulated INTEGER NOT NULL DEFAULT 1,
                 issued_at TEXT DEFAULT CURRENT_TIMESTAMP
             );
+
+            CREATE TABLE IF NOT EXISTS crop_images (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                listing_id INTEGER,
+                image_role TEXT NOT NULL DEFAULT 'farmer_upload',
+                angle_label TEXT NOT NULL DEFAULT 'Front / Top View',
+                image_data_url TEXT NOT NULL,
+                width INTEGER DEFAULT 0,
+                height INTEGER DEFAULT 0,
+                uploaded_at TEXT DEFAULT CURRENT_TIMESTAMP
+            );
+
+            CREATE TABLE IF NOT EXISTS crop_recognition_results (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                listing_id INTEGER,
+                model_name TEXT NOT NULL,
+                model_version TEXT NOT NULL,
+                runtime TEXT NOT NULL,
+                detected_crop TEXT NOT NULL,
+                evaluated_for_crop TEXT NOT NULL,
+                detected_variety TEXT DEFAULT 'Unknown / Standard',
+                candidate_crops_json TEXT NOT NULL,
+                secondary_commodities_json TEXT NOT NULL DEFAULT '[]',
+                confidence REAL NOT NULL,
+                uncertain INTEGER NOT NULL DEFAULT 0,
+                manual_inspection_recommended INTEGER NOT NULL DEFAULT 1,
+                farmer_confirmed_crop TEXT DEFAULT '',
+                farmer_corrected INTEGER NOT NULL DEFAULT 0,
+                recommendation TEXT DEFAULT '',
+                disclaimer TEXT NOT NULL,
+                analyzed_at TEXT DEFAULT CURRENT_TIMESTAMP
+            );
+
+            CREATE TABLE IF NOT EXISTS visual_defect_reports (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                recognition_id INTEGER NOT NULL,
+                listing_id INTEGER,
+                commodity TEXT NOT NULL,
+                visible_condition TEXT NOT NULL,
+                estimated_visual_quality TEXT NOT NULL,
+                preliminary_grade TEXT,
+                visible_defects_json TEXT NOT NULL,
+                estimated_damage_pct REAL,
+                pixel_metrics_json TEXT NOT NULL,
+                evaluation_criteria_json TEXT NOT NULL,
+                image_quality_ok INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP
+            );
+
+            CREATE TABLE IF NOT EXISTS crop_metadata (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                commodity TEXT UNIQUE NOT NULL,
+                variety TEXT NOT NULL,
+                category TEXT NOT NULL,
+                ambient_min_hours REAL NOT NULL,
+                ambient_max_hours REAL NOT NULL,
+                cold_min_hours REAL NOT NULL,
+                cold_max_hours REAL NOT NULL,
+                recommended_temp_min_c REAL NOT NULL,
+                recommended_temp_max_c REAL NOT NULL,
+                recommended_humidity_min_pct REAL NOT NULL,
+                recommended_humidity_max_pct REAL NOT NULL,
+                storage_type TEXT NOT NULL,
+                perishability_tier TEXT NOT NULL,
+                respiration_behavior TEXT NOT NULL,
+                source_reference TEXT NOT NULL,
+                conditions_and_limitations TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS harvest_records (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                listing_id INTEGER UNIQUE NOT NULL,
+                crop_name TEXT NOT NULL,
+                variety TEXT DEFAULT '',
+                harvest_datetime TEXT NOT NULL,
+                listed_datetime TEXT NOT NULL,
+                collection_datetime TEXT DEFAULT '',
+                maturity_stage TEXT DEFAULT 'Market Mature',
+                packaging_type TEXT DEFAULT '',
+                notes TEXT DEFAULT '',
+                updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+            );
+
+            CREATE TABLE IF NOT EXISTS storage_conditions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                listing_id INTEGER NOT NULL,
+                hub_id INTEGER,
+                storage_type TEXT NOT NULL,
+                temperature_c REAL,
+                humidity_pct REAL,
+                packaging_type TEXT DEFAULT '',
+                sensor_or_manual TEXT NOT NULL DEFAULT 'MANUAL_LOGGED',
+                recorded_by TEXT NOT NULL,
+                notes TEXT DEFAULT '',
+                recorded_at TEXT DEFAULT CURRENT_TIMESTAMP
+            );
+
+            CREATE TABLE IF NOT EXISTS freshness_assessments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                listing_id INTEGER NOT NULL,
+                stage_key TEXT NOT NULL,
+                remaining_min_hours REAL NOT NULL,
+                remaining_max_hours REAL NOT NULL,
+                estimated_usable_window_text TEXT NOT NULL,
+                freshness_status TEXT NOT NULL,
+                spoilage_risk TEXT NOT NULL,
+                confidence_level TEXT NOT NULL,
+                deteriorating_faster INTEGER NOT NULL DEFAULT 0,
+                recommended_action TEXT NOT NULL,
+                inputs_used_json TEXT NOT NULL,
+                missing_inputs_json TEXT NOT NULL,
+                explanation TEXT NOT NULL,
+                assessed_at TEXT DEFAULT CURRENT_TIMESTAMP
+            );
+
+            CREATE TABLE IF NOT EXISTS spoilage_alerts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                listing_id INTEGER NOT NULL,
+                tracking_id TEXT NOT NULL,
+                commodity TEXT NOT NULL,
+                alert_type TEXT NOT NULL,
+                severity TEXT NOT NULL,
+                freshness_status TEXT NOT NULL,
+                reason TEXT NOT NULL,
+                recommended_action TEXT NOT NULL,
+                data_snapshot_json TEXT NOT NULL,
+                is_read INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP
+            );
+
+            CREATE TABLE IF NOT EXISTS inspection_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                listing_id INTEGER NOT NULL,
+                event_source TEXT NOT NULL,
+                actor_role TEXT NOT NULL,
+                actor_name TEXT NOT NULL,
+                summary TEXT NOT NULL,
+                grade_snapshot TEXT DEFAULT '',
+                details_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP
+            );
             """
         )
         _ensure_column(conn, "farmer_listings", "tracking_id", "TEXT DEFAULT ''")
@@ -841,6 +988,58 @@ def init_db() -> None:
                 ) VALUES (?, ?, 'MANUAL_MILESTONE', ?, ?, ?, ?, ?, ?)
                 """,
                 (1, "BS-TRK-0001", 13.2466, 77.7116, "Devanahalli Hub Staging Bay (Demo Milestone)", 0.0, "Manju Logistics", 35),
+            )
+
+        if conn.execute("SELECT COUNT(*) FROM crop_metadata").fetchone()[0] == 0:
+            conn.executemany(
+                """
+                INSERT INTO crop_metadata (
+                    commodity, variety, category, ambient_min_hours, ambient_max_hours,
+                    cold_min_hours, cold_max_hours, recommended_temp_min_c, recommended_temp_max_c,
+                    recommended_humidity_min_pct, recommended_humidity_max_pct, storage_type,
+                    perishability_tier, respiration_behavior, source_reference, conditions_and_limitations
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    (
+                        m["commodity"], m["variety"], m["category"], m["ambient_min_hours"],
+                        m["ambient_max_hours"], m["cold_min_hours"], m["cold_max_hours"],
+                        m["recommended_temp_min_c"], m["recommended_temp_max_c"],
+                        m["recommended_humidity_min_pct"], m["recommended_humidity_max_pct"],
+                        m["storage_type"], m["perishability_tier"], m["respiration_behavior"],
+                        m["source_reference"], m["conditions_and_limitations"],
+                    )
+                    for m in SEED_CROP_METADATA
+                ],
+            )
+
+        # Ensure every seeded listing has a harvest_record
+        lots_all = conn.execute("SELECT * FROM farmer_listings").fetchall()
+        for lot in lots_all:
+            if conn.execute("SELECT COUNT(*) FROM harvest_records WHERE listing_id = ?", (lot["id"],)).fetchone()[0] == 0:
+                hrs = float(lot["hours_since_harvest"] or 2.0)
+                h_dt = (NOW_DT - timedelta(hours=hrs)).isoformat()
+                conn.execute(
+                    """
+                    INSERT INTO harvest_records (
+                        listing_id, crop_name, variety, harvest_datetime, listed_datetime,
+                        maturity_stage, packaging_type, notes
+                    ) VALUES (?, ?, 'Standard', ?, ?, 'Market Mature', ?, 'Seeded demonstration harvest record')
+                    """,
+                    (lot["id"], lot["normalized_commodity"] or lot["crop_name"], h_dt, NOW_ISO, lot["storage_note"] or "Ventilated crates"),
+                )
+
+    # Seed initial freshness assessments & spoilage alerts for demo lots cleanly
+    with get_connection() as conn:
+        need_freshness = conn.execute("SELECT COUNT(*) FROM freshness_assessments").fetchone()[0] == 0
+    if need_freshness:
+        for l_row in fetch_farmer_listings(include_sold=True):
+            reassess_listing_freshness(
+                listing_id=int(l_row["id"]),
+                stage_key=l_row.get("current_stage") or "PRODUCE_LISTED",
+                actor_role="system",
+                actor_name="BeleSiri Freshness Monitor",
+                notes="Initial crop-specific post-harvest freshness baseline (sample data)",
             )
 
     # Run initial Market Watch evaluation if no alerts stored yet
@@ -1322,7 +1521,30 @@ def insert_farmer_listing(data: Dict[str, Any]) -> Dict[str, Any]:
                 "Schedule hub collection slot or await buyer offer",
             ),
         )
+        hrs = float(data.get("hours_since_harvest") or 2.0)
+        h_dt = (datetime.now(timezone.utc) - timedelta(hours=hrs)).isoformat()
+        conn.execute(
+            """
+            INSERT INTO harvest_records (
+                listing_id, crop_name, variety, harvest_datetime, listed_datetime,
+                maturity_stage, packaging_type, notes
+            ) VALUES (?, ?, ?, ?, ?, 'Market Mature', ?, ?)
+            """,
+            (
+                lid, norm_crop, data.get("variety", "") or "Standard",
+                h_dt, datetime.now(timezone.utc).isoformat(),
+                data.get("packaging_type", "") or data.get("storage_note", "") or "Ventilated crates",
+                data.get("storage_note", ""),
+            ),
+        )
         row = conn.execute("SELECT * FROM farmer_listings WHERE id = ?", (lid,)).fetchone()
+    reassess_listing_freshness(
+        listing_id=lid,
+        stage_key="PRODUCE_LISTED",
+        actor_role="farmer",
+        actor_name=data["farmer_name"],
+        notes="Initial freshness calculation upon farmer produce listing",
+    )
     return dict(row)
 
 
@@ -1812,6 +2034,30 @@ def record_quality_inspection(data: Dict[str, Any]) -> Dict[str, Any]:
         notes="Inspection report published to Buyer Portal",
         next_expected_action="Buyer to accept, request reinspection, or reject",
     )
+    if data.get("photo_data_url"):
+        with get_connection() as conn:
+            conn.execute(
+                "INSERT INTO crop_images (listing_id, image_role, angle_label, image_data_url) VALUES (?, 'hub_inspection', 'Hub Physical Inspection', ?)",
+                (data["listing_id"], data["photo_data_url"]),
+            )
+    with get_connection() as conn:
+        conn.execute(
+            "INSERT INTO inspection_history (listing_id, event_source, actor_role, actor_name, summary, grade_snapshot, details_json) VALUES (?, 'HUMAN_HUB_INSPECTION', 'hub_operator', ?, ?, ?, ?)",
+            (
+                data["listing_id"],
+                data["inspector_name"],
+                f"Verified hub inspection at {hub_name}: {data['condition']}, spoilage {data['spoilage_pct']}%, damage {data['visible_damage_pct']}%",
+                grade,
+                json.dumps({"inspection_code": i_code, "freshness": data["freshness"], "spoilage_pct": data["spoilage_pct"]}),
+            ),
+        )
+    reassess_listing_freshness(
+        listing_id=int(data["listing_id"]),
+        stage_key="GRADING_COMPLETED",
+        actor_role="hub_operator",
+        actor_name=data["inspector_name"],
+        notes=f"Freshness updated after human hub inspection {i_code} (Grade {grade})",
+    )
 
     out = dict(row)
     out["criteria_used"] = json.loads(out["criteria_used_json"])
@@ -1885,6 +2131,17 @@ def record_quality_decision(data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         notes=f"Buyer {data['decision']}: {data.get('reason') or 'Grade confirmed'}",
         next_expected_action=next_act,
     )
+    with get_connection() as conn:
+        conn.execute(
+            "INSERT INTO inspection_history (listing_id, event_source, actor_role, actor_name, summary, grade_snapshot, details_json) VALUES (?, 'BUYER_CONFIRMATION', 'buyer', ?, ?, ?, ?)",
+            (
+                data["listing_id"],
+                data["buyer_name"],
+                f"Buyer decision: {data['decision']} ({data.get('reason') or 'Quality report reviewed'})",
+                row["assigned_grade"],
+                json.dumps({"decision": data["decision"], "reason": data.get("reason", "")}),
+            ),
+        )
     out = dict(row)
     out["criteria_used"] = json.loads(out["criteria_used_json"])
     return out
@@ -2088,3 +2345,692 @@ def fetch_transaction_receipt(identifier: int) -> Optional[Dict[str, Any]]:
     out = dict(row)
     out["is_simulated"] = bool(out["is_simulated"])
     return out
+
+
+# --- BeleSiri Crop Vision & Crop-Specific Freshness Monitor Persistence ---
+
+
+def fetch_crop_metadata() -> List[Dict[str, Any]]:
+    with get_connection() as conn:
+        rows = conn.execute("SELECT * FROM crop_metadata ORDER BY category, commodity").fetchall()
+    return [dict(r) for r in rows]
+
+
+def upsert_crop_metadata(data: Dict[str, Any]) -> Dict[str, Any]:
+    norm = normalize_commodity(data["commodity"])
+    with get_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO crop_metadata (
+                commodity, variety, category, ambient_min_hours, ambient_max_hours,
+                cold_min_hours, cold_max_hours, recommended_temp_min_c, recommended_temp_max_c,
+                recommended_humidity_min_pct, recommended_humidity_max_pct, storage_type,
+                perishability_tier, respiration_behavior, source_reference, conditions_and_limitations
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(commodity) DO UPDATE SET
+                variety = excluded.variety,
+                category = excluded.category,
+                ambient_min_hours = excluded.ambient_min_hours,
+                ambient_max_hours = excluded.ambient_max_hours,
+                cold_min_hours = excluded.cold_min_hours,
+                cold_max_hours = excluded.cold_max_hours,
+                recommended_temp_min_c = excluded.recommended_temp_min_c,
+                recommended_temp_max_c = excluded.recommended_temp_max_c,
+                recommended_humidity_min_pct = excluded.recommended_humidity_min_pct,
+                recommended_humidity_max_pct = excluded.recommended_humidity_max_pct,
+                storage_type = excluded.storage_type,
+                perishability_tier = excluded.perishability_tier,
+                respiration_behavior = excluded.respiration_behavior,
+                source_reference = excluded.source_reference,
+                conditions_and_limitations = excluded.conditions_and_limitations
+            """,
+            (
+                norm, data.get("variety", "Standard"), data.get("category", "Vegetables"),
+                data["ambient_min_hours"], data["ambient_max_hours"],
+                data["cold_min_hours"], data["cold_max_hours"],
+                data["recommended_temp_min_c"], data["recommended_temp_max_c"],
+                data["recommended_humidity_min_pct"], data["recommended_humidity_max_pct"],
+                data["storage_type"], data.get("perishability_tier", "PERISHABLE"),
+                data.get("respiration_behavior", ""), data.get("source_reference", ""),
+                data.get("conditions_and_limitations", ""),
+            ),
+        )
+        row = conn.execute("SELECT * FROM crop_metadata WHERE LOWER(commodity) = LOWER(?)", (norm,)).fetchone()
+    return dict(row)
+
+
+def store_vision_analysis(
+    listing_id: Optional[int],
+    images: List[str],
+    image_role: str,
+    angle_labels: List[str],
+    vision_result: Dict[str, Any],
+) -> Dict[str, Any]:
+    with get_connection() as conn:
+        for idx, img_url in enumerate(images[:4]):
+            lbl = angle_labels[idx] if idx < len(angle_labels) else f"Photo #{idx + 1}"
+            conn.execute(
+                "INSERT INTO crop_images (listing_id, image_role, angle_label, image_data_url, width, height) VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    listing_id,
+                    image_role,
+                    lbl,
+                    img_url,
+                    int((vision_result.get("pixel_metrics") or {}).get("width", 0)),
+                    int((vision_result.get("pixel_metrics") or {}).get("height", 0)),
+                ),
+            )
+
+        cur_rec = conn.execute(
+            """
+            INSERT INTO crop_recognition_results (
+                listing_id, model_name, model_version, runtime, detected_crop, evaluated_for_crop,
+                detected_variety, candidate_crops_json, secondary_commodities_json, confidence,
+                uncertain, manual_inspection_recommended, recommendation, disclaimer, analyzed_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                listing_id,
+                vision_result["model_name"],
+                vision_result["model_version"],
+                vision_result["runtime"],
+                vision_result["detected_crop"],
+                vision_result["evaluated_for_crop"],
+                vision_result["detected_variety"],
+                json.dumps(vision_result["candidate_crops"]),
+                json.dumps(vision_result["secondary_commodities"]),
+                vision_result["confidence"],
+                1 if vision_result["uncertain"] else 0,
+                1 if vision_result["manual_inspection_recommended"] else 0,
+                vision_result["recommendation"],
+                vision_result["disclaimer"],
+                vision_result["analyzed_at"],
+            ),
+        )
+        rec_id = cur_rec.lastrowid
+
+        cur_def = conn.execute(
+            """
+            INSERT INTO visual_defect_reports (
+                recognition_id, listing_id, commodity, visible_condition, estimated_visual_quality,
+                preliminary_grade, visible_defects_json, estimated_damage_pct,
+                pixel_metrics_json, evaluation_criteria_json, image_quality_ok
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                rec_id,
+                listing_id,
+                vision_result["evaluated_for_crop"],
+                vision_result["visible_condition"],
+                vision_result["estimated_visual_quality"],
+                vision_result["preliminary_grade"],
+                json.dumps(vision_result["visible_defects"]),
+                vision_result["estimated_damage_pct"],
+                json.dumps(vision_result["pixel_metrics"]),
+                json.dumps(vision_result["evaluation_criteria"]),
+                1 if vision_result["pixel_metrics"].get("image_quality_ok", True) else 0,
+            ),
+        )
+        defect_id = cur_def.lastrowid
+
+        if listing_id is not None:
+            conn.execute(
+                "INSERT INTO inspection_history (listing_id, event_source, actor_role, actor_name, summary, grade_snapshot, details_json) VALUES (?, 'AI_PRELIMINARY', ?, ?, ?, ?, ?)",
+                (
+                    listing_id,
+                    "farmer" if image_role == "farmer_upload" else "hub_operator",
+                    f"Crop Vision ({vision_result['model_name']})",
+                    f"AI preliminary screening ({vision_result['evaluated_for_crop']}): {vision_result['visible_condition']} · {', '.join(vision_result['visible_defects'][:2])}",
+                    f"Prelim {vision_result['preliminary_grade'] or 'Uncertain'}",
+                    json.dumps({"recognition_id": rec_id, "defect_id": defect_id, "confidence_pct": vision_result["confidence_pct"]}),
+                ),
+            )
+
+    if listing_id is not None:
+        reassess_listing_freshness(
+            listing_id=listing_id,
+            stage_key="PRODUCE_LISTED",
+            actor_role="system",
+            actor_name="BeleSiri Crop Vision",
+            notes=f"Freshness updated from Crop Vision screening ({vision_result['visible_condition']})",
+        )
+
+    return {
+        "recognition_id": rec_id,
+        "defect_report_id": defect_id,
+        **vision_result,
+    }
+
+
+def confirm_vision_crop(data: Dict[str, Any]) -> Dict[str, Any]:
+    lid = int(data["listing_id"])
+    confirmed_crop = normalize_commodity(data["confirmed_crop"])
+    with get_connection() as conn:
+        lot = conn.execute("SELECT * FROM farmer_listings WHERE id = ?", (lid,)).fetchone()
+        if not lot:
+            raise ValueError("Listing not found")
+
+        rec_id = data.get("recognition_id")
+        if rec_id:
+            rec = conn.execute("SELECT * FROM crop_recognition_results WHERE id = ?", (rec_id,)).fetchone()
+        else:
+            rec = conn.execute(
+                "SELECT * FROM crop_recognition_results WHERE listing_id = ? ORDER BY id DESC LIMIT 1",
+                (lid,),
+            ).fetchone()
+
+        corrected = False
+        if rec:
+            corrected = rec["detected_crop"].lower() != confirmed_crop.lower()
+            conn.execute(
+                "UPDATE crop_recognition_results SET farmer_confirmed_crop = ?, farmer_corrected = ?, listing_id = ? WHERE id = ?",
+                (confirmed_crop, 1 if corrected else 0, lid, rec["id"]),
+            )
+            conn.execute("UPDATE visual_defect_reports SET listing_id = ? WHERE recognition_id = ?", (lid, rec["id"]))
+            conn.execute("UPDATE crop_images SET listing_id = ? WHERE listing_id IS NULL", (lid,))
+
+        conn.execute(
+            "UPDATE farmer_listings SET crop_name = ?, normalized_commodity = ? WHERE id = ?",
+            (confirmed_crop, confirmed_crop, lid),
+        )
+        harvest_dt = data.get("harvest_datetime") or datetime.now(timezone.utc).isoformat()
+        conn.execute(
+            """
+            INSERT INTO harvest_records (
+                listing_id, crop_name, variety, harvest_datetime, listed_datetime,
+                maturity_stage, packaging_type, notes
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'Confirmed by farmer')
+            ON CONFLICT(listing_id) DO UPDATE SET
+                crop_name = excluded.crop_name,
+                variety = CASE WHEN excluded.variety != '' THEN excluded.variety ELSE harvest_records.variety END,
+                harvest_datetime = excluded.harvest_datetime,
+                maturity_stage = excluded.maturity_stage,
+                packaging_type = CASE WHEN excluded.packaging_type != '' THEN excluded.packaging_type ELSE harvest_records.packaging_type END,
+                updated_at = CURRENT_TIMESTAMP
+            """,
+            (
+                lid,
+                confirmed_crop,
+                data.get("variety", ""),
+                harvest_dt,
+                datetime.now(timezone.utc).isoformat(),
+                data.get("maturity_stage", "Market Mature"),
+                data.get("packaging_type", ""),
+            ),
+        )
+
+    freshness = reassess_listing_freshness(
+        listing_id=lid,
+        stage_key="PRODUCE_LISTED",
+        actor_role="farmer",
+        actor_name=lot["farmer_name"],
+        notes=f"Farmer confirmed crop as {confirmed_crop}" + (" (manual correction)" if corrected else ""),
+    )
+    return {
+        "listing_id": lid,
+        "confirmed_crop": confirmed_crop,
+        "farmer_corrected": corrected,
+        "freshness": freshness,
+    }
+
+
+def fetch_vision_results(listing_id: int) -> Dict[str, Any]:
+    with get_connection() as conn:
+        imgs = conn.execute(
+            "SELECT * FROM crop_images WHERE listing_id = ? ORDER BY id DESC",
+            (listing_id,),
+        ).fetchall()
+        recs = conn.execute(
+            "SELECT * FROM crop_recognition_results WHERE listing_id = ? ORDER BY id DESC",
+            (listing_id,),
+        ).fetchall()
+        defs = conn.execute(
+            "SELECT * FROM visual_defect_reports WHERE listing_id = ? ORDER BY id DESC",
+            (listing_id,),
+        ).fetchall()
+        human_qc = conn.execute(
+            "SELECT qi.*, ch.name AS hub_name FROM quality_inspections qi JOIN collection_hubs ch ON ch.id = qi.hub_id WHERE qi.listing_id = ? ORDER BY qi.id DESC LIMIT 1",
+            (listing_id,),
+        ).fetchone()
+
+    parsed_recs = []
+    for r in recs:
+        item = dict(r)
+        item["candidate_crops"] = json.loads(item["candidate_crops_json"])
+        item["secondary_commodities"] = json.loads(item["secondary_commodities_json"])
+        item["uncertain"] = bool(item["uncertain"])
+        item["manual_inspection_recommended"] = bool(item["manual_inspection_recommended"])
+        item["farmer_corrected"] = bool(item["farmer_corrected"])
+        parsed_recs.append(item)
+
+    parsed_defs = []
+    for d in defs:
+        item = dict(d)
+        item["visible_defects"] = json.loads(item["visible_defects_json"])
+        item["pixel_metrics"] = json.loads(item["pixel_metrics_json"])
+        item["evaluation_criteria"] = json.loads(item["evaluation_criteria_json"])
+        item["image_quality_ok"] = bool(item["image_quality_ok"])
+        parsed_defs.append(item)
+
+    return {
+        "listing_id": listing_id,
+        "images": [dict(i) for i in imgs],
+        "recognition_results": parsed_recs,
+        "defect_reports": parsed_defs,
+        "latest_ai_recognition": parsed_recs[0] if parsed_recs else None,
+        "latest_ai_defect": parsed_defs[0] if parsed_defs else None,
+        "latest_human_inspection": dict(human_qc) if human_qc else None,
+    }
+
+
+def record_storage_condition(data: Dict[str, Any]) -> Dict[str, Any]:
+    lid = int(data["listing_id"])
+    with get_connection() as conn:
+        lot = conn.execute("SELECT id FROM farmer_listings WHERE id = ?", (lid,)).fetchone()
+        if not lot:
+            raise ValueError("Listing not found")
+        cur = conn.execute(
+            """
+            INSERT INTO storage_conditions (
+                listing_id, hub_id, storage_type, temperature_c, humidity_pct,
+                packaging_type, sensor_or_manual, recorded_by, notes
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                lid, data.get("hub_id"), data["storage_type"], data.get("temperature_c"),
+                data.get("humidity_pct"), data.get("packaging_type", ""),
+                data.get("sensor_or_manual", "MANUAL_LOGGED"), data.get("recorded_by", "Hub Operator"),
+                data.get("notes", ""),
+            ),
+        )
+        conn.execute(
+            "INSERT INTO inspection_history (listing_id, event_source, actor_role, actor_name, summary, grade_snapshot, details_json) VALUES (?, 'STORAGE_UPDATE', 'hub_operator', ?, ?, '', ?)",
+            (
+                lid,
+                data.get("recorded_by", "Hub Operator"),
+                f"Storage updated: {data['storage_type']}"
+                + (f", {data['temperature_c']}°C" if data.get("temperature_c") is not None else "")
+                + (f", {data['humidity_pct']}% RH" if data.get("humidity_pct") is not None else ""),
+                json.dumps({"temperature_c": data.get("temperature_c"), "humidity_pct": data.get("humidity_pct")}),
+            ),
+        )
+        if data.get("hub_id"):
+            conn.execute("UPDATE farmer_listings SET assigned_hub_id = ? WHERE id = ?", (data["hub_id"], lid))
+        row = conn.execute("SELECT * FROM storage_conditions WHERE id = ?", (cur.lastrowid,)).fetchone()
+
+    freshness = reassess_listing_freshness(
+        listing_id=lid,
+        stage_key=None,
+        actor_role="hub_operator",
+        actor_name=data.get("recorded_by", "Hub Operator"),
+        notes="Freshness recalculated from newly recorded storage conditions",
+    )
+    return {"storage_condition": dict(row), "freshness": freshness}
+
+
+def reassess_listing_freshness(
+    listing_id: int,
+    stage_key: Optional[str] = None,
+    actor_role: str = "system",
+    actor_name: str = "BeleSiri Monitor",
+    notes: str = "",
+) -> Dict[str, Any]:
+    with get_connection() as conn:
+        lot_row = conn.execute("SELECT * FROM farmer_listings WHERE id = ?", (listing_id,)).fetchone()
+        if not lot_row:
+            raise ValueError("Listing not found")
+        lot = dict(lot_row)
+        catalog = [dict(r) for r in conn.execute("SELECT * FROM crop_metadata").fetchall()]
+        meta = resolve_metadata_for_crop(lot.get("normalized_commodity") or lot["crop_name"], catalog)
+        harvest_row = conn.execute("SELECT * FROM harvest_records WHERE listing_id = ?", (listing_id,)).fetchone()
+        storage_row = conn.execute("SELECT * FROM storage_conditions WHERE listing_id = ? ORDER BY id DESC LIMIT 1", (listing_id,)).fetchone()
+        defect_row = conn.execute("SELECT * FROM visual_defect_reports WHERE listing_id = ? ORDER BY id DESC LIMIT 1", (listing_id,)).fetchone()
+        qc_row = conn.execute("SELECT * FROM quality_inspections WHERE listing_id = ? ORDER BY id DESC LIMIT 1", (listing_id,)).fetchone()
+
+        assessment = calculate_freshness_assessment(
+            listing=lot,
+            metadata=meta,
+            harvest_record=dict(harvest_row) if harvest_row else None,
+            storage_condition=dict(storage_row) if storage_row else None,
+            latest_ai_defect=dict(defect_row) if defect_row else None,
+            latest_human_qc=dict(qc_row) if qc_row else None,
+            stage_key=stage_key,
+        )
+
+        cur = conn.execute(
+            """
+            INSERT INTO freshness_assessments (
+                listing_id, stage_key, remaining_min_hours, remaining_max_hours,
+                estimated_usable_window_text, freshness_status, spoilage_risk,
+                confidence_level, deteriorating_faster, recommended_action,
+                inputs_used_json, missing_inputs_json, explanation, assessed_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                listing_id,
+                assessment["stage_key"],
+                assessment["remaining_min_hours"],
+                assessment["remaining_max_hours"],
+                assessment["estimated_usable_window_text"],
+                assessment["freshness_status"],
+                assessment["spoilage_risk"],
+                assessment["confidence_level"],
+                1 if assessment["deteriorating_faster"] else 0,
+                assessment["recommended_action"],
+                json.dumps(assessment["inputs_used"]),
+                json.dumps(assessment["missing_inputs"]),
+                assessment["explanation"],
+                assessment["assessed_at"],
+            ),
+        )
+        assessment["id"] = cur.lastrowid
+
+        # Refresh active spoilage alerts for this listing
+        alerts = evaluate_freshness_alerts(
+            listing=lot,
+            assessment=assessment,
+            metadata=meta,
+            storage_condition=dict(storage_row) if storage_row else None,
+            latest_human_qc=dict(qc_row) if qc_row else None,
+        )
+        conn.execute("DELETE FROM spoilage_alerts WHERE listing_id = ?", (listing_id,))
+        for a in alerts:
+            conn.execute(
+                """
+                INSERT INTO spoilage_alerts (
+                    listing_id, tracking_id, commodity, alert_type, severity,
+                    freshness_status, reason, recommended_action, data_snapshot_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    a["listing_id"], a["tracking_id"], a["commodity"], a["alert_type"],
+                    a["severity"], a["freshness_status"], a["reason"], a["recommended_action"],
+                    json.dumps(a["data_snapshot"]),
+                ),
+            )
+            if a["severity"] == "CRITICAL":
+                conn.execute(
+                    "INSERT INTO notifications (target_role, title, message, notif_type) VALUES ('farmer', ?, ?, 'alert')",
+                    (f"Freshness Alert – {a['commodity']}", f"{a['reason']} {a['recommended_action']}"),
+                )
+
+        if notes:
+            conn.execute(
+                "INSERT INTO inspection_history (listing_id, event_source, actor_role, actor_name, summary, grade_snapshot, details_json) VALUES (?, 'FRESHNESS_REASSESSMENT', ?, ?, ?, ?, ?)",
+                (
+                    listing_id,
+                    actor_role,
+                    actor_name,
+                    notes,
+                    assessment["freshness_status"],
+                    json.dumps({"window": assessment["estimated_usable_window_text"], "risk": assessment["spoilage_risk"]}),
+                ),
+            )
+
+    return {
+        **assessment,
+        "crop_metadata": meta,
+        "alerts_generated": len(alerts),
+    }
+
+
+def fetch_freshness_estimate(listing_id: int) -> Optional[Dict[str, Any]]:
+    with get_connection() as conn:
+        lot_row = conn.execute("SELECT * FROM farmer_listings WHERE id = ?", (listing_id,)).fetchone()
+        if not lot_row:
+            return None
+        lot = dict(lot_row)
+        catalog = [dict(r) for r in conn.execute("SELECT * FROM crop_metadata").fetchall()]
+        meta = resolve_metadata_for_crop(lot.get("normalized_commodity") or lot["crop_name"], catalog)
+        harvest_row = conn.execute("SELECT * FROM harvest_records WHERE listing_id = ?", (listing_id,)).fetchone()
+        storage_row = conn.execute("SELECT * FROM storage_conditions WHERE listing_id = ? ORDER BY id DESC LIMIT 1", (listing_id,)).fetchone()
+        fa_row = conn.execute("SELECT * FROM freshness_assessments WHERE listing_id = ? ORDER BY id DESC LIMIT 1", (listing_id,)).fetchone()
+        rec_row = conn.execute("SELECT * FROM crop_recognition_results WHERE listing_id = ? ORDER BY id DESC LIMIT 1", (listing_id,)).fetchone()
+        def_row = conn.execute("SELECT * FROM visual_defect_reports WHERE listing_id = ? ORDER BY id DESC LIMIT 1", (listing_id,)).fetchone()
+        qc_row = conn.execute("SELECT qi.*, ch.name AS hub_name FROM quality_inspections qi JOIN collection_hubs ch ON ch.id = qi.hub_id WHERE qi.listing_id = ? ORDER BY qi.id DESC LIMIT 1", (listing_id,)).fetchone()
+        alert_rows = conn.execute("SELECT * FROM spoilage_alerts WHERE listing_id = ? ORDER BY id DESC", (listing_id,)).fetchall()
+
+    if not fa_row:
+        latest_assessment = reassess_listing_freshness(listing_id=listing_id)
+    else:
+        latest_assessment = {
+            **dict(fa_row),
+            "deteriorating_faster": bool(fa_row["deteriorating_faster"]),
+            "inputs_used": json.loads(fa_row["inputs_used_json"]),
+            "missing_inputs": json.loads(fa_row["missing_inputs_json"]),
+        }
+
+    comparison = {
+        "ai_preliminary": (
+            {
+                "detected_crop": rec_row["detected_crop"],
+                "preliminary_grade": def_row["preliminary_grade"] if def_row else None,
+                "visible_condition": def_row["visible_condition"] if def_row else None,
+                "confidence_pct": round(float(rec_row["confidence"]) * 100.0, 1),
+                "analyzed_at": rec_row["analyzed_at"],
+                "disclaimer": rec_row["disclaimer"],
+            }
+            if rec_row
+            else None
+        ),
+        "human_hub_inspection": (
+            {
+                "inspection_code": qc_row["inspection_code"],
+                "hub_name": qc_row["hub_name"],
+                "assigned_grade": qc_row["assigned_grade"],
+                "freshness": qc_row["freshness"],
+                "spoilage_pct": qc_row["spoilage_pct"],
+                "inspector_name": qc_row["inspector_name"],
+                "inspected_at": qc_row["inspected_at"],
+            }
+            if qc_row
+            else None
+        ),
+        "buyer_acceptance": (
+            {
+                "decision": qc_row["buyer_decision"],
+                "reason": qc_row["buyer_reason"],
+            }
+            if qc_row
+            else None
+        ),
+    }
+
+    return {
+        "listing": lot,
+        "crop_metadata": meta,
+        "harvest_record": dict(harvest_row) if harvest_row else None,
+        "storage_condition": dict(storage_row) if storage_row else None,
+        "assessment": latest_assessment,
+        "comparison": comparison,
+        "alerts": [
+            {**dict(a), "is_read": bool(a["is_read"]), "data_snapshot": json.loads(a["data_snapshot_json"])}
+            for a in alert_rows
+        ],
+    }
+
+
+def fetch_freshness_alerts(unread_only: bool = False, commodity: Optional[str] = None) -> List[Dict[str, Any]]:
+    clauses: List[str] = []
+    params: List[Any] = []
+    if unread_only:
+        clauses.append("is_read = 0")
+    if commodity:
+        clauses.append("LOWER(commodity) = LOWER(?)")
+        params.append(normalize_commodity(commodity))
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    with get_connection() as conn:
+        rows = conn.execute(
+            f"SELECT * FROM spoilage_alerts {where} ORDER BY CASE severity WHEN 'CRITICAL' THEN 1 WHEN 'HIGH' THEN 2 WHEN 'MODERATE' THEN 3 ELSE 4 END, id DESC",
+            params,
+        ).fetchall()
+    return [
+        {**dict(r), "is_read": bool(r["is_read"]), "data_snapshot": json.loads(r["data_snapshot_json"])}
+        for r in rows
+    ]
+
+
+def mark_freshness_alert_read(alert_id: int) -> bool:
+    with get_connection() as conn:
+        cur = conn.execute("UPDATE spoilage_alerts SET is_read = 1 WHERE id = ?", (alert_id,))
+    return cur.rowcount > 0
+
+
+def fetch_freshness_dashboard(
+    commodity: Optional[str] = None,
+    hub_id: Optional[int] = None,
+    district: Optional[str] = None,
+    status: Optional[str] = None,
+    days: int = 30,
+) -> Dict[str, Any]:
+    with get_connection() as conn:
+        lots = conn.execute("SELECT * FROM farmer_listings ORDER BY id DESC").fetchall()
+        hubs = {h["id"]: h["name"] for h in conn.execute("SELECT id, name FROM collection_hubs").fetchall()}
+        fa_latest: Dict[int, Dict[str, Any]] = {}
+        for r in conn.execute("SELECT * FROM freshness_assessments ORDER BY id ASC").fetchall():
+            fa_latest[r["listing_id"]] = {
+                **dict(r),
+                "deteriorating_faster": bool(r["deteriorating_faster"]),
+                "inputs_used": json.loads(r["inputs_used_json"]),
+                "missing_inputs": json.loads(r["missing_inputs_json"]),
+            }
+        storage_latest: Dict[int, Dict[str, Any]] = {}
+        for s in conn.execute("SELECT * FROM storage_conditions ORDER BY id ASC").fetchall():
+            storage_latest[s["listing_id"]] = dict(s)
+        qc_latest: Dict[int, Dict[str, Any]] = {}
+        for q in conn.execute("SELECT * FROM quality_inspections ORDER BY id ASC").fetchall():
+            qc_latest[q["listing_id"]] = dict(q)
+
+        # Average listing-to-collection lead time from tracking events where COLLECTED stage exists
+        col_rows = conn.execute(
+            """
+            SELECT ct_col.listing_id, ct_col.created_at AS col_at, fl.created_at AS list_at
+            FROM consignment_tracking ct_col
+            JOIN farmer_listings fl ON fl.id = ct_col.listing_id
+            WHERE ct_col.stage_key = 'COLLECTED'
+            """
+        ).fetchall()
+
+    lead_hours: List[float] = []
+    for cr in col_rows:
+        try:
+            dt1 = datetime.fromisoformat(str(cr["list_at"]).replace(" ", "T"))
+            dt2 = datetime.fromisoformat(str(cr["col_at"]).replace(" ", "T"))
+            diff = max(0.0, (dt2 - dt1).total_seconds() / 3600.0)
+            lead_hours.append(diff)
+        except ValueError:
+            pass
+
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+    items: List[Dict[str, Any]] = []
+    for r in lots:
+        lot = dict(r)
+        if str(lot.get("created_at", ""))[:10] and str(lot["created_at"])[:10] < cutoff and days < 365:
+            pass
+        fa = fa_latest.get(lot["id"])
+        st = storage_latest.get(lot["id"])
+        qc = qc_latest.get(lot["id"])
+        norm_comm = lot.get("normalized_commodity") or normalize_commodity(lot["crop_name"])
+
+        if commodity and norm_comm.lower() != normalize_commodity(commodity).lower():
+            continue
+        if hub_id and lot.get("assigned_hub_id") != hub_id:
+            continue
+        if district and (lot.get("district") or lot["location_name"]).lower() != district.strip().lower():
+            continue
+        if status and (not fa or fa["freshness_status"] != status):
+            continue
+
+        missing_storage = (st is None) or (st.get("temperature_c") is None)
+        items.append(
+            {
+                "listing_id": lot["id"],
+                "tracking_id": lot.get("tracking_id") or f"BS-TRK-{lot['id']:04d}",
+                "farmer_name": lot["farmer_name"],
+                "commodity": norm_comm,
+                "quantity_kg": lot["quantity_kg"],
+                "district": lot.get("district") or lot["location_name"],
+                "hub_id": lot.get("assigned_hub_id"),
+                "hub_name": hubs.get(lot.get("assigned_hub_id"), "Unassigned"),
+                "grade": qc["assigned_grade"] if qc else lot["grade"],
+                "human_inspected": qc is not None,
+                "current_stage": lot.get("current_stage") or "PRODUCE_LISTED",
+                "is_demo": bool(lot.get("is_demo", 0)),
+                "freshness_status": fa["freshness_status"] if fa else "UNKNOWN",
+                "spoilage_risk": fa["spoilage_risk"] if fa else "UNKNOWN",
+                "estimated_usable_window_text": fa["estimated_usable_window_text"] if fa else "Assessment pending",
+                "confidence_level": fa["confidence_level"] if fa else "LOW",
+                "deteriorating_faster": fa["deteriorating_faster"] if fa else False,
+                "recommended_action": fa["recommended_action"] if fa else "Run freshness monitor",
+                "missing_storage_info": missing_storage,
+                "temperature_c": st.get("temperature_c") if st else None,
+                "humidity_pct": st.get("humidity_pct") if st else None,
+                "assessed_at": fa["assessed_at"] if fa else lot["created_at"],
+            }
+        )
+
+    crop_dist_map: Dict[str, Dict[str, Any]] = {}
+    for it in items:
+        entry = crop_dist_map.setdefault(
+            it["commodity"],
+            {"commodity": it["commodity"], "total_lots": 0, "fresh_or_good": 0, "urgent_or_risk": 0},
+        )
+        entry["total_lots"] += 1
+        if it["freshness_status"] in ("FRESH", "GOOD"):
+            entry["fresh_or_good"] += 1
+        elif it["freshness_status"] in ("USE_OR_DISPATCH_SOON", "HIGH_SPOILAGE_RISK", "SPOILED_REJECTED"):
+            entry["urgent_or_risk"] += 1
+
+    return {
+        "kpis": {
+            "total_active_consignments": len(items),
+            "fresh_consignments": sum(1 for i in items if i["freshness_status"] in ("FRESH", "GOOD")),
+            "urgent_dispatch_consignments": sum(1 for i in items if i["freshness_status"] in ("USE_OR_DISPATCH_SOON", "FRESHNESS_DECLINING")),
+            "high_spoilage_risk_consignments": sum(1 for i in items if i["freshness_status"] in ("HIGH_SPOILAGE_RISK", "SPOILED_REJECTED")),
+            "recently_inspected_count": sum(1 for i in items if i["human_inspected"]),
+            "missing_storage_info_count": sum(1 for i in items if i["missing_storage_info"]),
+            "avg_listing_to_collection_hours": round(sum(lead_hours) / len(lead_hours), 1) if lead_hours else None,
+        },
+        "freshness_by_crop": list(crop_dist_map.values()),
+        "consignments": items,
+        "alerts": fetch_freshness_alerts(unread_only=False, commodity=commodity),
+    }
+
+
+def fetch_consignment_freshness_history(identifier: str) -> Optional[Dict[str, Any]]:
+    trk_data = fetch_tracking_timeline(identifier)
+    if not trk_data:
+        return None
+    lid = int(trk_data["listing"]["id"])
+    with get_connection() as conn:
+        assessments = conn.execute(
+            "SELECT * FROM freshness_assessments WHERE listing_id = ? ORDER BY id DESC",
+            (lid,),
+        ).fetchall()
+        history = conn.execute(
+            "SELECT * FROM inspection_history WHERE listing_id = ? ORDER BY id DESC",
+            (lid,),
+        ).fetchall()
+        storage_logs = conn.execute(
+            "SELECT * FROM storage_conditions WHERE listing_id = ? ORDER BY id DESC",
+            (lid,),
+        ).fetchall()
+
+    return {
+        "listing_id": lid,
+        "tracking_id": trk_data["listing"].get("tracking_id") or f"BS-TRK-{lid:04d}",
+        "freshness_assessments": [
+            {
+                **dict(a),
+                "deteriorating_faster": bool(a["deteriorating_faster"]),
+                "inputs_used": json.loads(a["inputs_used_json"]),
+                "missing_inputs": json.loads(a["missing_inputs_json"]),
+            }
+            for a in assessments
+        ],
+        "inspection_history": [
+            {**dict(h), "details": json.loads(h["details_json"])}
+            for h in history
+        ],
+        "storage_logs": [dict(s) for s in storage_logs],
+    }
