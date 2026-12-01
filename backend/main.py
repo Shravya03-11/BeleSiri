@@ -5,23 +5,36 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
 from db import (
     ORIGIN_HUBS,
+    append_tracking_stage,
+    create_hub_booking,
+    create_payment_order,
     fetch_buyer_requirements,
     fetch_buyers,
     fetch_commodities,
     fetch_farmer_listings,
     fetch_farmers,
+    fetch_hub_bookings,
+    fetch_hub_by_id,
+    fetch_hub_inventory,
+    fetch_hubs,
     fetch_impact_summary,
+    fetch_latest_shipment,
     fetch_market_alerts,
     fetch_market_prices,
     fetch_notifications,
     fetch_offers,
     fetch_orders,
+    fetch_payments_history,
     fetch_price_history,
+    fetch_quality_audit,
+    fetch_quality_reports,
+    fetch_tracking_timeline,
+    fetch_transaction_receipt,
     get_language_preference,
     get_market_watch_preferences,
     init_db,
@@ -33,6 +46,8 @@ from db import (
     insert_offer,
     mark_market_alert_read,
     mark_notification_read,
+    record_quality_decision,
+    record_quality_inspection,
     remove_farmer_listing,
     run_and_store_market_watch,
     save_market_watch_preferences,
@@ -40,7 +55,10 @@ from db import (
     set_listing_status,
     set_offer_status,
     set_order_status,
+    update_hub_capacity,
     upsert_market_prices,
+    upsert_shipment_location,
+    verify_and_settle_payment,
 )
 from engine import (
     AVG_SPEED_KMH,
@@ -56,13 +74,18 @@ from models import (
     BuyerOut,
     BuyerRequirementCreate,
     BuyerRequirementOut,
+    CollectionHubOut,
     CommodityCreate,
     CommodityOut,
+    ConsignmentStatusUpdate,
     FarmerCreate,
     FarmerListingCreate,
     FarmerListingOut,
     FarmerOut,
     Grade,
+    HubBookingCreate,
+    HubBookingOut,
+    HubCapacityUpdate,
     ImpactMetrics,
     LanguagePreferenceIn,
     MarketCompareResponse,
@@ -81,8 +104,19 @@ from models import (
     OptimizeRequest,
     OptimizeResponse,
     OrderOut,
+    PaymentCreateOrderIn,
+    PaymentOut,
+    PaymentVerifyIn,
     PriceHistoryPoint,
+    QualityDecisionIn,
+    QualityInspectCreate,
+    QualityInspectionOut,
+    ShipmentLocationIn,
+    ShipmentLocationOut,
+    TrackingEventOut,
+    TransactionReceiptOut,
 )
+from supply_chain import TRACKING_STAGES, get_criteria_for_commodity, recommend_hubs
 
 
 @asynccontextmanager
@@ -111,6 +145,21 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+def require_roles(*allowed_roles: str):
+    """Server-side RBAC dependency validating X-BeleSiri-Role header."""
+
+    def _checker(x_belesiri_role: Optional[str] = Header(default=None, alias="X-BeleSiri-Role")) -> str:
+        role = (x_belesiri_role or "").strip().lower()
+        if not role or role not in allowed_roles:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Role '{role or 'anonymous'}' is not authorized for this action. Required: {', '.join(allowed_roles)}.",
+            )
+        return role
+
+    return _checker
 
 
 @app.get("/api/health")
@@ -595,6 +644,9 @@ def _to_listing_out(row: dict, buyer_coords: Optional[dict] = None) -> FarmerLis
         is_demo=is_demo,
         data_source="simulated_demo" if is_demo else "farmer_submitted",
         status=row["status"],
+        tracking_id=row.get("tracking_id"),
+        assigned_hub_id=row.get("assigned_hub_id"),
+        current_stage=row.get("current_stage") or "PRODUCE_LISTED",
         created_at=str(row["created_at"]),
         distance_km=dist_km,
         estimated_travel_hours=travel_hours,
@@ -866,3 +918,255 @@ def get_impact_metrics():
         waste_diverted_pct=100.0 if summary["total_kg_rescued"] > 0 else 0.0,
         is_simulated=True,
     )
+
+
+# --- Supply Chain: BeleSiri Hubs & Intelligent Hub Recommendation ---
+
+
+@app.get("/api/hubs", response_model=List[CollectionHubOut])
+def list_collection_hubs():
+    return [CollectionHubOut(**h) for h in fetch_hubs()]
+
+
+@app.get("/api/hubs/nearby")
+def get_nearby_recommended_hubs(
+    location_name: str = Query(default="Chikkaballapur"),
+    commodity: str = Query(default="Tomato"),
+    quantity_kg: float = Query(default=200.0, gt=0),
+):
+    coords = ORIGIN_HUBS.get(location_name) or ORIGIN_HUBS["Chikkaballapur"]
+    hubs = fetch_hubs()
+    rec = recommend_hubs(hubs, coords["lat"], coords["lng"], commodity, quantity_kg)
+    return {
+        "origin_location": location_name,
+        "origin_lat": coords["lat"],
+        "origin_lng": coords["lng"],
+        **rec,
+    }
+
+
+@app.get("/api/hubs/bookings", response_model=List[HubBookingOut])
+def list_hub_bookings():
+    return [HubBookingOut(**b) for b in fetch_hub_bookings()]
+
+
+@app.post("/api/hubs/bookings", response_model=HubBookingOut, status_code=201)
+def schedule_hub_booking(
+    payload: HubBookingCreate,
+    _role: str = Depends(require_roles("farmer", "hub_operator")),
+):
+    try:
+        booking = create_hub_booking(payload.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return HubBookingOut(**booking)
+
+
+@app.get("/api/hubs/inventory")
+def list_all_hub_inventory(hub_id: Optional[int] = Query(default=None)):
+    return fetch_hub_inventory(hub_id=hub_id)
+
+
+@app.get("/api/hubs/{hub_id}/capacity", response_model=CollectionHubOut)
+def get_hub_capacity(hub_id: int):
+    hub = fetch_hub_by_id(hub_id)
+    if not hub:
+        raise HTTPException(status_code=404, detail="Collection hub not found")
+    return CollectionHubOut(**hub)
+
+
+@app.patch("/api/hubs/{hub_id}/capacity", response_model=CollectionHubOut)
+def patch_hub_capacity(
+    hub_id: int,
+    payload: HubCapacityUpdate,
+    _role: str = Depends(require_roles("hub_operator")),
+):
+    updated = update_hub_capacity(hub_id, payload.model_dump())
+    if not updated:
+        raise HTTPException(status_code=404, detail="Collection hub not found")
+    return CollectionHubOut(**updated)
+
+
+@app.get("/api/hubs/{hub_id}/inventory")
+def list_hub_inventory(hub_id: int):
+    hub = fetch_hub_by_id(hub_id)
+    if not hub:
+        raise HTTPException(status_code=404, detail="Collection hub not found")
+    return fetch_hub_inventory(hub_id=hub_id)
+
+
+# --- Supply Chain: Quality Inspection & Configurable Grading ---
+
+
+@app.get("/api/quality/criteria/{commodity}")
+def get_quality_criteria(commodity: str):
+    return {"commodity": normalize_commodity(commodity), "criteria": get_criteria_for_commodity(commodity)}
+
+
+@app.post("/api/quality/inspect", response_model=QualityInspectionOut, status_code=201)
+def create_quality_inspection(
+    payload: QualityInspectCreate,
+    _role: str = Depends(require_roles("hub_operator")),
+):
+    try:
+        report = record_quality_inspection(payload.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return QualityInspectionOut(**report)
+
+
+@app.get("/api/quality/reports", response_model=List[QualityInspectionOut])
+def list_quality_reports(listing_id: Optional[int] = Query(default=None)):
+    return [QualityInspectionOut(**r) for r in fetch_quality_reports(listing_id=listing_id)]
+
+
+@app.get("/api/quality/reports/{listing_id}")
+def get_quality_report_detail(listing_id: int):
+    reports = fetch_quality_reports(listing_id=listing_id)
+    if not reports:
+        raise HTTPException(status_code=404, detail="No quality inspection found for listing")
+    return {
+        "listing_id": listing_id,
+        "latest_report": reports[0],
+        "reports": reports,
+        "audit_trail": fetch_quality_audit(listing_id),
+    }
+
+
+@app.get("/api/quality/audit/{listing_id}")
+def get_quality_audit_trail(listing_id: int):
+    return fetch_quality_audit(listing_id)
+
+
+@app.post("/api/quality/decision", response_model=QualityInspectionOut)
+def submit_buyer_quality_decision(
+    payload: QualityDecisionIn,
+    _role: str = Depends(require_roles("buyer")),
+):
+    updated = record_quality_decision(payload.model_dump())
+    if not updated:
+        raise HTTPException(status_code=404, detail="Quality inspection record not found")
+    return QualityInspectionOut(**updated)
+
+
+# --- Supply Chain: 13-Stage End-to-End Consignment Tracking & Maps ---
+
+
+@app.get("/api/consignments/{identifier}/tracking")
+def get_consignment_tracking(identifier: str):
+    data = fetch_tracking_timeline(identifier)
+    if not data:
+        raise HTTPException(status_code=404, detail="Consignment or listing not found")
+    return {
+        **data,
+        "all_stages": [
+            {"index": idx, "key": key, "label": label, "description": desc}
+            for idx, (key, label, desc) in enumerate(TRACKING_STAGES, start=1)
+        ],
+    }
+
+
+@app.post("/api/consignments/{identifier}/status", response_model=TrackingEventOut)
+def update_consignment_status(
+    identifier: str,
+    payload: ConsignmentStatusUpdate,
+    role: str = Depends(require_roles("farmer", "buyer", "hub_operator")),
+):
+    data = fetch_tracking_timeline(identifier)
+    if not data:
+        raise HTTPException(status_code=404, detail="Consignment or listing not found")
+    listing_id = int(data["listing"]["id"])
+    valid_keys = {k for k, _, _ in TRACKING_STAGES}
+    if payload.stage_key not in valid_keys:
+        raise HTTPException(status_code=400, detail=f"Invalid stage_key: {payload.stage_key}")
+    event = append_tracking_stage(
+        listing_id=listing_id,
+        stage_key=payload.stage_key,
+        actor_role=role,
+        actor_name=payload.actor_name,
+        location_name=payload.location_name,
+        notes=payload.notes,
+        photo_data_url=payload.photo_data_url,
+    )
+    if not event:
+        raise HTTPException(status_code=404, detail="Failed to update tracking stage")
+    return TrackingEventOut(**event)
+
+
+@app.post("/api/shipments/location", response_model=ShipmentLocationOut)
+def update_shipment_location(
+    payload: ShipmentLocationIn,
+    _role: str = Depends(require_roles("hub_operator", "farmer")),
+):
+    try:
+        res = upsert_shipment_location(payload.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return ShipmentLocationOut(**res)
+
+
+@app.get("/api/shipments/{listing_id}", response_model=ShipmentLocationOut)
+def get_shipment_location(listing_id: int):
+    row = fetch_latest_shipment(listing_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="No shipment location recorded for this listing")
+    return ShipmentLocationOut(**row)
+
+
+# --- Supply Chain: Transparent UPI / Simulated Payments & Receipts ---
+
+
+@app.post("/api/payments/create-order", response_model=PaymentOut, status_code=201)
+def create_upi_payment_order(
+    payload: PaymentCreateOrderIn,
+    _role: str = Depends(require_roles("buyer")),
+):
+    try:
+        payment = create_payment_order(payload.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return PaymentOut(**payment)
+
+
+@app.post("/api/payments/verify", response_model=PaymentOut)
+def verify_upi_payment(
+    payload: PaymentVerifyIn,
+    _role: str = Depends(require_roles("buyer")),
+):
+    try:
+        settled = verify_and_settle_payment(
+            payment_id=payload.payment_id,
+            gateway_order_id=payload.gateway_order_id,
+            gateway_payment_id=payload.gateway_payment_id,
+            signature=payload.signature,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return PaymentOut(**settled)
+
+
+@app.post("/api/payments/webhook", response_model=PaymentOut)
+def payment_webhook_callback(payload: PaymentVerifyIn):
+    try:
+        settled = verify_and_settle_payment(
+            payment_id=payload.payment_id,
+            gateway_order_id=payload.gateway_order_id,
+            gateway_payment_id=payload.gateway_payment_id,
+            signature=payload.signature,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return PaymentOut(**settled)
+
+
+@app.get("/api/payments/history", response_model=List[PaymentOut])
+def get_payments_history():
+    return [PaymentOut(**p) for p in fetch_payments_history()]
+
+
+@app.get("/api/transactions/{identifier}/receipt", response_model=TransactionReceiptOut)
+def get_transaction_receipt(identifier: int):
+    rcpt = fetch_transaction_receipt(identifier)
+    if not rcpt:
+        raise HTTPException(status_code=404, detail="Transaction receipt not found")
+    return TransactionReceiptOut(**rcpt)

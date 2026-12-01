@@ -262,6 +262,9 @@ export interface FarmerListing {
   is_demo: boolean
   data_source: string
   status: 'AVAILABLE' | 'SOLD'
+  tracking_id?: string | null
+  assigned_hub_id?: number | null
+  current_stage?: string
   created_at: string
   distance_km: number | null
   estimated_travel_hours: number | null
@@ -456,12 +459,218 @@ export interface ImpactMetrics {
   is_simulated: boolean
 }
 
+export type PortalRole = 'farmer' | 'buyer' | 'hub_operator'
+
+export type HubStatus = 'AVAILABLE' | 'HIGH_CAPACITY' | 'NEARLY_FULL' | 'UNAVAILABLE'
+
+export interface CollectionHub {
+  id: number
+  hub_code: string
+  name: string
+  district: string
+  address: string
+  lat: number
+  lng: number
+  operating_hours: string
+  contact_phone: string
+  operator_name: string
+  supported_commodities: string[]
+  daily_capacity_kg: number
+  available_capacity_kg: number
+  storage_capacity_kg: number
+  has_cold_storage: boolean
+  has_sorting_grading: boolean
+  status: HubStatus
+  incoming_stock_kg: number
+  outgoing_stock_kg: number
+  distance_km?: number | null
+  travel_hours?: number | null
+  estimated_transport_inr?: number | null
+  reasons?: string[]
+}
+
+export interface NearbyHubResponse {
+  origin_location: string
+  origin_lat: number
+  origin_lng: number
+  recommended: CollectionHub | null
+  alternatives: CollectionHub[]
+  all_feasible: CollectionHub[]
+  unavailable_or_skipped: { hub_id: number; hub_name: string; reason: string }[]
+  cold_storage_preferred: boolean
+}
+
+export interface HubBooking {
+  id: number
+  booking_code: string
+  hub_id: number
+  hub_name: string
+  listing_id: number
+  farmer_name: string
+  commodity: string
+  quantity_kg: number
+  scheduled_slot: string
+  status: string
+  created_at: string
+}
+
+export interface HubInventoryItem {
+  id: number
+  hub_id: number
+  hub_name: string
+  listing_id: number
+  commodity: string
+  quantity_kg: number
+  assigned_grade: string
+  storage_zone: string
+  stock_status: string
+  updated_at: string
+}
+
+export interface QualityInspectionReport {
+  id: number
+  inspection_code: string
+  listing_id: number
+  hub_id: number
+  hub_name: string
+  commodity: string
+  quantity_received_kg: number
+  condition: string
+  freshness: string
+  size_uniformity: string
+  colour_appearance: string
+  visible_damage_pct: number
+  spoilage_pct: number
+  moisture_pct: number | null
+  criteria_used: Record<string, unknown>
+  assigned_grade: 'A' | 'B' | 'C' | 'REJECTED'
+  inspection_status: string
+  photo_data_url: string
+  inspector_name: string
+  notes: string
+  buyer_decision: string
+  buyer_reason: string
+  inspected_at: string
+}
+
+export interface QualityAuditEntry {
+  id: number
+  inspection_id: number
+  listing_id: number
+  actor_role: string
+  actor_name: string
+  action: string
+  details: string
+  created_at: string
+}
+
+export interface QualityReportDetail {
+  listing_id: number
+  latest_report: QualityInspectionReport
+  reports: QualityInspectionReport[]
+  audit_trail: QualityAuditEntry[]
+}
+
+export interface TrackingStageMeta {
+  index: number
+  key: string
+  label: string
+  description?: string
+}
+
+export interface TrackingEventRecord {
+  id: number
+  listing_id: number
+  tracking_id: string
+  stage_index: number
+  stage_key: string
+  stage_label: string
+  actor_role: string
+  actor_name: string
+  location_name: string
+  notes: string
+  photo_data_url: string
+  next_expected_action: string
+  is_demo: boolean
+  created_at: string
+}
+
+export interface ConsignmentTrackingResponse {
+  listing: FarmerListing
+  hub: CollectionHub | null
+  events: TrackingEventRecord[]
+  all_stages: TrackingStageMeta[]
+}
+
+export interface ShipmentLocationRecord {
+  id: number
+  listing_id: number
+  tracking_id: string
+  mode: 'GPS_LIVE' | 'MANUAL_MILESTONE'
+  lat: number
+  lng: number
+  location_label: string
+  speed_kmh: number
+  driver_name: string
+  eta_minutes: number
+  updated_at: string
+}
+
+export interface PaymentRecord {
+  id: number
+  payment_ref: string
+  order_id: number
+  listing_id: number
+  buyer_name: string
+  farmer_name: string
+  quantity_kg: number
+  price_per_kg: number
+  gross_amount_inr: number
+  transport_fee_inr: number
+  handling_fee_inr: number
+  commission_inr: number
+  other_charges_inr: number
+  net_farmer_payout_inr: number
+  payment_method: 'UPI' | 'BANK_TRANSFER'
+  gateway_mode: string
+  gateway_order_id: string
+  gateway_payment_id: string
+  upi_vpa_masked: string
+  upi_intent_uri: string
+  test_signature_preview?: string | null
+  status: 'PENDING' | 'PAID' | 'PAYMENT_FAILED'
+  is_simulated: boolean
+  created_at: string
+  verified_at?: string | null
+}
+
+export interface TransactionReceiptRecord {
+  id: number
+  receipt_number: string
+  payment_id: number
+  order_id: number
+  listing_id: number
+  tracking_id: string
+  issued_to_farmer: string
+  issued_to_buyer: string
+  gross_amount_inr: number
+  deductions_inr: number
+  net_farmer_payout_inr: number
+  gateway_mode: string
+  is_simulated: boolean
+  issued_at: string
+}
+
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? ''
+
+function roleHeader(role: PortalRole): Record<string, string> {
+  return { 'X-BeleSiri-Role': role }
+}
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
-    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
     ...init,
+    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
   })
   if (!res.ok) {
     const text = await res.text()
@@ -591,4 +800,165 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   getImpact: () => request<ImpactMetrics>('/api/analytics/impact'),
+
+  // Supply Chain: Hubs, Bookings, Inventory
+  getHubs: () => request<CollectionHub[]>('/api/hubs'),
+  getNearbyHubs: (locationName: string, commodity: string, quantityKg: number) =>
+    request<NearbyHubResponse>(
+      `/api/hubs/nearby?location_name=${encodeURIComponent(locationName)}&commodity=${encodeURIComponent(
+        commodity
+      )}&quantity_kg=${quantityKg}`
+    ),
+  getHubBookings: () => request<HubBooking[]>('/api/hubs/bookings'),
+  createHubBooking: (
+    payload: {
+      hub_id: number
+      listing_id: number
+      farmer_name: string
+      commodity: string
+      quantity_kg: number
+      scheduled_slot: string
+    },
+    role: 'farmer' | 'hub_operator' = 'farmer'
+  ) =>
+    request<HubBooking>('/api/hubs/bookings', {
+      method: 'POST',
+      headers: roleHeader(role),
+      body: JSON.stringify(payload),
+    }),
+  updateHubCapacity: (
+    hubId: number,
+    payload: {
+      available_capacity_kg: number
+      status: HubStatus
+      incoming_stock_kg?: number
+      outgoing_stock_kg?: number
+    }
+  ) =>
+    request<CollectionHub>(`/api/hubs/${hubId}/capacity`, {
+      method: 'PATCH',
+      headers: roleHeader('hub_operator'),
+      body: JSON.stringify(payload),
+    }),
+  getHubInventory: (hubId?: number) =>
+    request<HubInventoryItem[]>(`/api/hubs/inventory${hubId ? `?hub_id=${hubId}` : ''}`),
+
+  // Supply Chain: Quality Inspection & Grading
+  getQualityCriteria: (commodity: string) =>
+    request<{ commodity: string; criteria: Record<string, unknown> }>(
+      `/api/quality/criteria/${encodeURIComponent(commodity)}`
+    ),
+  submitQualityInspection: (payload: {
+    listing_id: number
+    hub_id: number
+    commodity: string
+    quantity_received_kg: number
+    condition: string
+    freshness: string
+    size_uniformity: string
+    colour_appearance: string
+    visible_damage_pct: number
+    spoilage_pct: number
+    moisture_pct?: number | null
+    assigned_grade?: 'A' | 'B' | 'C' | 'REJECTED' | null
+    photo_data_url?: string
+    inspector_name: string
+    notes?: string
+  }) =>
+    request<QualityInspectionReport>('/api/quality/inspect', {
+      method: 'POST',
+      headers: roleHeader('hub_operator'),
+      body: JSON.stringify(payload),
+    }),
+  getQualityReports: (listingId?: number) =>
+    request<QualityInspectionReport[]>(
+      `/api/quality/reports${listingId ? `?listing_id=${listingId}` : ''}`
+    ),
+  getQualityReportDetail: (listingId: number) =>
+    request<QualityReportDetail>(`/api/quality/reports/${listingId}`),
+  submitQualityDecision: (payload: {
+    listing_id: number
+    inspection_id: number
+    buyer_name: string
+    decision: 'ACCEPTED' | 'REINSPECT_REQUESTED' | 'REJECTED'
+    reason?: string
+  }) =>
+    request<QualityInspectionReport>('/api/quality/decision', {
+      method: 'POST',
+      headers: roleHeader('buyer'),
+      body: JSON.stringify(payload),
+    }),
+
+  // Supply Chain: Consignment Tracking & Live/Milestone Shipment Map
+  getConsignmentTracking: (identifier: string | number) =>
+    request<ConsignmentTrackingResponse>(
+      `/api/consignments/${encodeURIComponent(String(identifier))}/tracking`
+    ),
+  updateConsignmentStatus: (
+    identifier: string | number,
+    payload: {
+      stage_key: string
+      actor_name: string
+      location_name: string
+      notes?: string
+      photo_data_url?: string
+    },
+    role: PortalRole
+  ) =>
+    request<TrackingEventRecord>(
+      `/api/consignments/${encodeURIComponent(String(identifier))}/status`,
+      {
+        method: 'POST',
+        headers: roleHeader(role),
+        body: JSON.stringify(payload),
+      }
+    ),
+  updateShipmentLocation: (
+    payload: {
+      listing_id: number
+      mode: 'GPS_LIVE' | 'MANUAL_MILESTONE'
+      lat: number
+      lng: number
+      location_label: string
+      speed_kmh: number
+      driver_name: string
+      eta_minutes: number
+    },
+    role: 'hub_operator' | 'farmer' = 'hub_operator'
+  ) =>
+    request<ShipmentLocationRecord>('/api/shipments/location', {
+      method: 'POST',
+      headers: roleHeader(role),
+      body: JSON.stringify(payload),
+    }),
+  getShipmentLocation: (listingId: number) =>
+    request<ShipmentLocationRecord>(`/api/shipments/${listingId}`),
+
+  // Supply Chain: UPI / Simulated Payment & Receipts
+  createPaymentOrder: (payload: {
+    order_id: number
+    buyer_name: string
+    payment_method: 'UPI' | 'BANK_TRANSFER'
+    distance_km?: number
+    upi_vpa?: string
+  }) =>
+    request<PaymentRecord>('/api/payments/create-order', {
+      method: 'POST',
+      headers: roleHeader('buyer'),
+      body: JSON.stringify(payload),
+    }),
+  verifyPayment: (payload: {
+    payment_id: number
+    gateway_order_id: string
+    gateway_payment_id: string
+    signature: string
+  }) =>
+    request<PaymentRecord>('/api/payments/verify', {
+      method: 'POST',
+      headers: roleHeader('buyer'),
+      body: JSON.stringify(payload),
+    }),
+  getPaymentsHistory: () => request<PaymentRecord[]>('/api/payments/history'),
+  getTransactionReceipt: (identifier: number) =>
+    request<TransactionReceiptRecord>(`/api/transactions/${identifier}/receipt`),
 }

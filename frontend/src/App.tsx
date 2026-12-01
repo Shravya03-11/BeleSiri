@@ -4,6 +4,7 @@ import { BrandHeader, type ActiveView, type UserRole } from './components/BrandH
 import { BuyerPortal } from './components/BuyerPortal'
 import { FarmerPortal } from './components/FarmerPortal'
 import { HeroLanding } from './components/HeroLanding'
+import { HubOperatorPortal } from './components/HubOperatorPortal'
 import { MarketIntelligence } from './components/MarketIntelligence'
 import { MarketWatch } from './components/MarketWatch'
 
@@ -101,6 +102,8 @@ export function App() {
       )}
 
       {role === 'buyer' && activeView === 'portal' && <BuyerPortal />}
+
+      {role === 'hub_operator' && activeView === 'portal' && <HubOperatorPortal />}
     </div>
   )
 }

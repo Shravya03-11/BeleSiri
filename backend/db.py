@@ -9,6 +9,14 @@ from typing import Any, Dict, List, Optional
 
 from market_service import normalize_commodity
 from market_watch import DEFAULT_THRESHOLDS, evaluate_market_watch_alerts
+from supply_chain import (
+    TRACKING_STAGES,
+    compute_order_financials,
+    evaluate_grade_from_criteria,
+    generate_payment_signature,
+    get_payment_secret,
+    verify_payment_signature,
+)
 
 DEFAULT_DB = Path(__file__).resolve().parent / "belesiri.db"
 DB_PATH = Path(os.getenv("BELESIRI_DB_PATH", str(DEFAULT_DB)))
@@ -416,8 +424,184 @@ def init_db() -> None:
                 status TEXT NOT NULL,
                 created_at TEXT DEFAULT CURRENT_TIMESTAMP
             );
+
+            CREATE TABLE IF NOT EXISTS user_roles (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                role_key TEXT UNIQUE NOT NULL,
+                display_name TEXT NOT NULL,
+                permissions_json TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS collection_hubs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                hub_code TEXT UNIQUE NOT NULL,
+                name TEXT NOT NULL,
+                district TEXT NOT NULL,
+                address TEXT NOT NULL,
+                lat REAL NOT NULL,
+                lng REAL NOT NULL,
+                operating_hours TEXT NOT NULL,
+                contact_phone TEXT NOT NULL,
+                operator_name TEXT NOT NULL,
+                supported_commodities_json TEXT NOT NULL,
+                daily_capacity_kg REAL NOT NULL,
+                available_capacity_kg REAL NOT NULL,
+                storage_capacity_kg REAL NOT NULL,
+                has_cold_storage INTEGER NOT NULL DEFAULT 0,
+                has_sorting_grading INTEGER NOT NULL DEFAULT 1,
+                status TEXT NOT NULL DEFAULT 'AVAILABLE',
+                incoming_stock_kg REAL NOT NULL DEFAULT 0.0,
+                outgoing_stock_kg REAL NOT NULL DEFAULT 0.0
+            );
+
+            CREATE TABLE IF NOT EXISTS hub_inventory (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                hub_id INTEGER NOT NULL,
+                listing_id INTEGER NOT NULL,
+                commodity TEXT NOT NULL,
+                quantity_kg REAL NOT NULL,
+                grade TEXT DEFAULT 'PENDING',
+                stock_status TEXT NOT NULL DEFAULT 'RECEIVED',
+                updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+            );
+
+            CREATE TABLE IF NOT EXISTS hub_bookings (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                booking_code TEXT UNIQUE NOT NULL,
+                hub_id INTEGER NOT NULL,
+                listing_id INTEGER NOT NULL,
+                farmer_name TEXT NOT NULL,
+                commodity TEXT NOT NULL,
+                quantity_kg REAL NOT NULL,
+                scheduled_slot TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'SCHEDULED',
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP
+            );
+
+            CREATE TABLE IF NOT EXISTS quality_inspections (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                inspection_code TEXT UNIQUE NOT NULL,
+                listing_id INTEGER NOT NULL,
+                hub_id INTEGER NOT NULL,
+                commodity TEXT NOT NULL,
+                quantity_received_kg REAL NOT NULL,
+                condition TEXT NOT NULL,
+                freshness TEXT NOT NULL,
+                size_uniformity TEXT NOT NULL,
+                colour_appearance TEXT NOT NULL,
+                visible_damage_pct REAL NOT NULL,
+                spoilage_pct REAL NOT NULL,
+                moisture_pct REAL,
+                criteria_used_json TEXT NOT NULL,
+                assigned_grade TEXT NOT NULL,
+                inspection_status TEXT NOT NULL,
+                photo_data_url TEXT DEFAULT '',
+                inspector_name TEXT NOT NULL,
+                notes TEXT DEFAULT '',
+                buyer_decision TEXT NOT NULL DEFAULT 'PENDING',
+                buyer_reason TEXT DEFAULT '',
+                inspected_at TEXT DEFAULT CURRENT_TIMESTAMP
+            );
+
+            CREATE TABLE IF NOT EXISTS quality_audit_trail (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                inspection_id INTEGER NOT NULL,
+                listing_id INTEGER NOT NULL,
+                actor_role TEXT NOT NULL,
+                actor_name TEXT NOT NULL,
+                action TEXT NOT NULL,
+                details TEXT DEFAULT '',
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP
+            );
+
+            CREATE TABLE IF NOT EXISTS consignment_tracking (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                listing_id INTEGER NOT NULL,
+                tracking_id TEXT NOT NULL,
+                stage_index INTEGER NOT NULL,
+                stage_key TEXT NOT NULL,
+                stage_label TEXT NOT NULL,
+                actor_role TEXT NOT NULL,
+                actor_name TEXT NOT NULL,
+                location_name TEXT NOT NULL,
+                notes TEXT DEFAULT '',
+                photo_data_url TEXT DEFAULT '',
+                next_expected_action TEXT DEFAULT '',
+                is_demo INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP
+            );
+
+            CREATE TABLE IF NOT EXISTS shipment_locations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                listing_id INTEGER NOT NULL,
+                tracking_id TEXT NOT NULL,
+                mode TEXT NOT NULL,
+                lat REAL NOT NULL,
+                lng REAL NOT NULL,
+                location_label TEXT NOT NULL,
+                speed_kmh REAL NOT NULL DEFAULT 35.0,
+                driver_name TEXT NOT NULL,
+                eta_minutes INTEGER NOT NULL DEFAULT 45,
+                updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+            );
+
+            CREATE TABLE IF NOT EXISTS payments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                payment_ref TEXT UNIQUE NOT NULL,
+                order_id INTEGER NOT NULL,
+                listing_id INTEGER NOT NULL,
+                buyer_name TEXT NOT NULL,
+                farmer_name TEXT NOT NULL,
+                quantity_kg REAL NOT NULL,
+                price_per_kg REAL NOT NULL,
+                gross_amount_inr REAL NOT NULL,
+                transport_fee_inr REAL NOT NULL,
+                handling_fee_inr REAL NOT NULL,
+                commission_inr REAL NOT NULL,
+                other_charges_inr REAL NOT NULL,
+                net_farmer_payout_inr REAL NOT NULL,
+                payment_method TEXT NOT NULL,
+                gateway_mode TEXT NOT NULL,
+                gateway_order_id TEXT NOT NULL,
+                gateway_payment_id TEXT DEFAULT '',
+                upi_vpa_masked TEXT NOT NULL,
+                upi_intent_uri TEXT NOT NULL,
+                status TEXT NOT NULL,
+                is_simulated INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                verified_at TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS payment_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                payment_id INTEGER NOT NULL,
+                event_type TEXT NOT NULL,
+                signature_verified INTEGER NOT NULL DEFAULT 0,
+                payload_summary TEXT DEFAULT '',
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP
+            );
+
+            CREATE TABLE IF NOT EXISTS transaction_receipts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                receipt_number TEXT UNIQUE NOT NULL,
+                payment_id INTEGER NOT NULL,
+                order_id INTEGER NOT NULL,
+                listing_id INTEGER NOT NULL,
+                tracking_id TEXT NOT NULL,
+                issued_to_farmer TEXT NOT NULL,
+                issued_to_buyer TEXT NOT NULL,
+                gross_amount_inr REAL NOT NULL,
+                deductions_inr REAL NOT NULL,
+                net_farmer_payout_inr REAL NOT NULL,
+                gateway_mode TEXT NOT NULL,
+                is_simulated INTEGER NOT NULL DEFAULT 1,
+                issued_at TEXT DEFAULT CURRENT_TIMESTAMP
+            );
             """
         )
+        _ensure_column(conn, "farmer_listings", "tracking_id", "TEXT DEFAULT ''")
+        _ensure_column(conn, "farmer_listings", "assigned_hub_id", "INTEGER")
+        _ensure_column(conn, "farmer_listings", "current_stage", "TEXT DEFAULT 'PRODUCE_LISTED'")
 
         # Seed broad commodity catalogue
         if conn.execute("SELECT COUNT(*) FROM commodities").fetchone()[0] == 0:
@@ -569,6 +753,94 @@ def init_db() -> None:
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 ("chrysanthemum", "Chikkaballapur", 500.0, "B", 4.0, 2, 5025.0, 6275.0, "SEEDED_DEMO"),
+            )
+
+        if conn.execute("SELECT COUNT(*) FROM user_roles").fetchone()[0] == 0:
+            conn.executemany(
+                "INSERT INTO user_roles (role_key, display_name, permissions_json) VALUES (?, ?, ?)",
+                [
+                    ("farmer", "Farmer", json.dumps(["create_listing", "book_hub", "accept_offer", "view_tracking", "view_payments"])),
+                    ("buyer", "Buyer", json.dumps(["browse_produce", "post_demand", "make_offer", "quality_decision", "create_payment", "view_tracking"])),
+                    ("hub_operator", "Hub Operator / Inspector", json.dumps(["receive_stock", "inspect_quality", "assign_grade", "update_tracking", "update_shipment", "manage_hub_capacity"])),
+                ],
+            )
+
+        if conn.execute("SELECT COUNT(*) FROM collection_hubs").fetchone()[0] == 0:
+            seed_hubs = [
+                ("HUB-CBP-01", "Chikkaballapur Agri-Rescue Hub", "Chikkaballapur", "APMC Yard Road, Chikkaballapur 562101", 13.4355, 77.7315, "05:30 AM – 08:30 PM", "+91 8156 270110", "Nagaraj Rao", json.dumps(["Tomato", "Chrysanthemum", "Onion", "Potato", "Jasmine", "Marigold", "Spinach"]), 8000.0, 5200.0, 12000.0, 1, 1, "HIGH_CAPACITY", 2800.0, 1900.0),
+                ("HUB-DEV-02", "Devanahalli Flower & Produce Hub", "Bengaluru Rural", "NH-44 Bypass, Devanahalli 562110", 13.2466, 77.7116, "05:00 AM – 09:00 PM", "+91 80 2768 3311", "Kavitha Hegde", json.dumps(["Chrysanthemum", "Marigold", "Jasmine", "Spinach", "Tomato", "Potato", "Rose"]), 5000.0, 3100.0, 7500.0, 1, 1, "AVAILABLE", 1900.0, 1400.0),
+                ("HUB-DDB-03", "Doddaballapur Rural Sorting Hub", "Bengaluru Rural", "Tubagere Road, Doddaballapur 561203", 13.2927, 77.5432, "06:00 AM – 07:00 PM", "+91 80 2762 9045", "Prashanth K", json.dumps(["Tomato", "Cabbage", "Onion", "Potato", "Spinach"]), 4000.0, 450.0, 5000.0, 0, 1, "NEARLY_FULL", 3550.0, 2900.0),
+                ("HUB-BLR-04", "Bengaluru KR Market Distribution Terminal", "Bengaluru", "Yeshwanthpur – KR Corridor, Bengaluru 560022", 12.9716, 77.5946, "04:00 AM – 10:00 PM", "+91 80 2670 8822", "Suresh Babu", json.dumps(["All"]), 10000.0, 6800.0, 15000.0, 1, 1, "HIGH_CAPACITY", 3200.0, 2850.0),
+                ("HUB-KLR-05", "Kolar Cold-Chain Collection Centre", "Kolar", "NH-75 APMC Link, Kolar 563101", 13.1362, 78.1291, "Maintenance Today", "+91 8152 224500", "Deepak M", json.dumps(["Tomato", "Mango", "Onion", "Potato"]), 6000.0, 0.0, 8000.0, 1, 1, "UNAVAILABLE", 0.0, 0.0),
+            ]
+            conn.executemany(
+                """
+                INSERT INTO collection_hubs (
+                    hub_code, name, district, address, lat, lng, operating_hours,
+                    contact_phone, operator_name, supported_commodities_json,
+                    daily_capacity_kg, available_capacity_kg, storage_capacity_kg,
+                    has_cold_storage, has_sorting_grading, status, incoming_stock_kg, outgoing_stock_kg
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                seed_hubs,
+            )
+
+        listings_no_trk = conn.execute("SELECT id, farmer_name, location_name, crop_name, quantity_kg FROM farmer_listings WHERE tracking_id IS NULL OR tracking_id = ''").fetchall()
+        for lot in listings_no_trk:
+            trk = f"BS-TRK-{lot['id']:04d}"
+            conn.execute("UPDATE farmer_listings SET tracking_id = ?, assigned_hub_id = 1 WHERE id = ?", (trk, lot["id"]))
+            if conn.execute("SELECT COUNT(*) FROM consignment_tracking WHERE listing_id = ?", (lot["id"],)).fetchone()[0] == 0:
+                conn.execute(
+                    """
+                    INSERT INTO consignment_tracking (
+                        listing_id, tracking_id, stage_index, stage_key, stage_label,
+                        actor_role, actor_name, location_name, notes, next_expected_action, is_demo
+                    ) VALUES (?, ?, 1, 'PRODUCE_LISTED', 'Produce Listed', 'farmer', ?, ?, ?, ?, 1)
+                    """,
+                    (lot["id"], trk, lot["farmer_name"], lot["location_name"], f"Listed {lot['quantity_kg']} kg {lot['crop_name']}", "Schedule collection slot at a nearby BeleSiri Hub"),
+                )
+
+        if conn.execute("SELECT COUNT(*) FROM quality_inspections").fetchone()[0] == 0:
+            conn.execute(
+                """
+                INSERT INTO quality_inspections (
+                    inspection_code, listing_id, hub_id, commodity, quantity_received_kg,
+                    condition, freshness, size_uniformity, colour_appearance,
+                    visible_damage_pct, spoilage_pct, moisture_pct, criteria_used_json,
+                    assigned_grade, inspection_status, inspector_name, notes, buyer_decision
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    "BS-QC-0001", 3, 1, "Tomato", 500.0, "Good", "High", "Uniform medium",
+                    "Bright red ripeness", 2.0, 0.5, 92.0,
+                    json.dumps({"standard": "Tomato Vegetables Thresholds", "max_damage_a": 3.0}),
+                    "A", "PASSED", "Nagaraj Rao (Demo Hub Operator)",
+                    "Illustrative demonstration inspection report for 500 kg Tomato consignment.",
+                    "PENDING",
+                ),
+            )
+            conn.execute(
+                "INSERT INTO quality_audit_trail (inspection_id, listing_id, actor_role, actor_name, action, details) VALUES (1, 3, 'hub_operator', 'Nagaraj Rao', 'INSPECTION_RECORDED', 'Assigned Grade A (Passed) on demonstration lot')"
+            )
+
+        if conn.execute("SELECT COUNT(*) FROM hub_inventory").fetchone()[0] == 0:
+            conn.executemany(
+                "INSERT INTO hub_inventory (hub_id, listing_id, commodity, quantity_kg, grade, stock_status) VALUES (?, ?, ?, ?, ?, ?)",
+                [
+                    (1, 1, "Chrysanthemum", 500.0, "B", "GRADED"),
+                    (1, 3, "Tomato", 500.0, "A", "GRADED"),
+                    (2, 2, "Marigold", 350.0, "A", "RECEIVED"),
+                ],
+            )
+
+        if conn.execute("SELECT COUNT(*) FROM shipment_locations").fetchone()[0] == 0:
+            conn.execute(
+                """
+                INSERT INTO shipment_locations (
+                    listing_id, tracking_id, mode, lat, lng, location_label, speed_kmh, driver_name, eta_minutes
+                ) VALUES (?, ?, 'MANUAL_MILESTONE', ?, ?, ?, ?, ?, ?)
+                """,
+                (1, "BS-TRK-0001", 13.2466, 77.7116, "Devanahalli Hub Staging Bay (Demo Milestone)", 0.0, "Manju Logistics", 35),
             )
 
     # Run initial Market Watch evaluation if no alerts stored yet
@@ -1033,6 +1305,24 @@ def insert_farmer_listing(data: Dict[str, Any]) -> Dict[str, Any]:
             ),
         )
         row = conn.execute("SELECT * FROM farmer_listings WHERE id = ?", (cur.lastrowid,)).fetchone()
+        lid = row["id"]
+        trk = f"BS-TRK-{lid:04d}"
+        conn.execute("UPDATE farmer_listings SET tracking_id = ?, current_stage = 'PRODUCE_LISTED' WHERE id = ?", (trk, lid))
+        conn.execute(
+            """
+            INSERT INTO consignment_tracking (
+                listing_id, tracking_id, stage_index, stage_key, stage_label,
+                actor_role, actor_name, location_name, notes, photo_data_url, next_expected_action, is_demo
+            ) VALUES (?, ?, 1, 'PRODUCE_LISTED', 'Produce Listed', 'farmer', ?, ?, ?, ?, ?, 0)
+            """,
+            (
+                lid, trk, data["farmer_name"], data["location_name"],
+                f"Farmer registered {data['quantity_kg']} kg {data['crop_name']} at ₹{data['asking_rate_per_kg']}/kg",
+                data.get("photo_data_url", ""),
+                "Schedule hub collection slot or await buyer offer",
+            ),
+        )
+        row = conn.execute("SELECT * FROM farmer_listings WHERE id = ?", (lid,)).fetchone()
     return dict(row)
 
 
@@ -1252,3 +1542,549 @@ def fetch_impact_summary() -> Dict[str, Any]:
             """
         ).fetchone()
     return dict(row)
+
+
+# --- Supply-Chain Database Operations: Hubs, Quality, Tracking, Shipments, UPI Payments ---
+
+
+def _parse_hub_row(row: sqlite3.Row) -> Dict[str, Any]:
+    item = dict(row)
+    item["supported_commodities"] = json.loads(item["supported_commodities_json"])
+    item["has_cold_storage"] = bool(item["has_cold_storage"])
+    item["has_sorting_grading"] = bool(item["has_sorting_grading"])
+    return item
+
+
+def fetch_hubs() -> List[Dict[str, Any]]:
+    with get_connection() as conn:
+        rows = conn.execute("SELECT * FROM collection_hubs ORDER BY id").fetchall()
+    return [_parse_hub_row(r) for r in rows]
+
+
+def fetch_hub_by_id(hub_id: int) -> Optional[Dict[str, Any]]:
+    with get_connection() as conn:
+        row = conn.execute("SELECT * FROM collection_hubs WHERE id = ?", (hub_id,)).fetchone()
+    return _parse_hub_row(row) if row else None
+
+
+def update_hub_capacity(hub_id: int, data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    with get_connection() as conn:
+        existing = conn.execute("SELECT * FROM collection_hubs WHERE id = ?", (hub_id,)).fetchone()
+        if not existing:
+            return None
+        inc = data["incoming_stock_kg"] if data.get("incoming_stock_kg") is not None else existing["incoming_stock_kg"]
+        outg = data["outgoing_stock_kg"] if data.get("outgoing_stock_kg") is not None else existing["outgoing_stock_kg"]
+        conn.execute(
+            """
+            UPDATE collection_hubs
+            SET available_capacity_kg = ?, status = ?, incoming_stock_kg = ?, outgoing_stock_kg = ?
+            WHERE id = ?
+            """,
+            (data["available_capacity_kg"], data["status"], inc, outg, hub_id),
+        )
+        row = conn.execute("SELECT * FROM collection_hubs WHERE id = ?", (hub_id,)).fetchone()
+    return _parse_hub_row(row)
+
+
+def _stage_index_for(stage_key: str) -> tuple[int, str]:
+    for idx, (key, label, _) in enumerate(TRACKING_STAGES, start=1):
+        if key == stage_key:
+            return idx, label
+    return 1, stage_key
+
+
+def append_tracking_stage(
+    listing_id: int,
+    stage_key: str,
+    actor_role: str,
+    actor_name: str,
+    location_name: str,
+    notes: str = "",
+    photo_data_url: str = "",
+    next_expected_action: str = "",
+) -> Optional[Dict[str, Any]]:
+    stage_idx, stage_label = _stage_index_for(stage_key)
+    with get_connection() as conn:
+        lot = conn.execute("SELECT id, tracking_id FROM farmer_listings WHERE id = ?", (listing_id,)).fetchone()
+        if not lot:
+            return None
+        trk = lot["tracking_id"] or f"BS-TRK-{listing_id:04d}"
+        conn.execute("UPDATE farmer_listings SET current_stage = ?, tracking_id = ? WHERE id = ?", (stage_key, trk, listing_id))
+        cur = conn.execute(
+            """
+            INSERT INTO consignment_tracking (
+                listing_id, tracking_id, stage_index, stage_key, stage_label,
+                actor_role, actor_name, location_name, notes, photo_data_url, next_expected_action, is_demo
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+            """,
+            (listing_id, trk, stage_idx, stage_key, stage_label, actor_role, actor_name, location_name, notes, photo_data_url, next_expected_action),
+        )
+        row = conn.execute("SELECT * FROM consignment_tracking WHERE id = ?", (cur.lastrowid,)).fetchone()
+    return dict(row)
+
+
+def fetch_tracking_timeline(identifier: str) -> Optional[Dict[str, Any]]:
+    with get_connection() as conn:
+        if identifier.isdigit():
+            lot = conn.execute("SELECT * FROM farmer_listings WHERE id = ?", (int(identifier),)).fetchone()
+        else:
+            lot = conn.execute("SELECT * FROM farmer_listings WHERE UPPER(tracking_id) = UPPER(?)", (identifier.strip(),)).fetchone()
+        if not lot:
+            return None
+        events = conn.execute(
+            "SELECT * FROM consignment_tracking WHERE listing_id = ? ORDER BY stage_index ASC, id ASC",
+            (lot["id"],),
+        ).fetchall()
+        inspections = conn.execute(
+            "SELECT * FROM quality_inspections WHERE listing_id = ? ORDER BY id DESC",
+            (lot["id"],),
+        ).fetchall()
+        shipment = conn.execute(
+            "SELECT * FROM shipment_locations WHERE listing_id = ? ORDER BY id DESC LIMIT 1",
+            (lot["id"],),
+        ).fetchone()
+    return {
+        "listing": dict(lot),
+        "events": [{**dict(e), "is_demo": bool(e["is_demo"])} for e in events],
+        "latest_inspection": dict(inspections[0]) if inspections else None,
+        "latest_shipment": dict(shipment) if shipment else None,
+    }
+
+
+def create_hub_booking(data: Dict[str, Any]) -> Dict[str, Any]:
+    with get_connection() as conn:
+        hub = conn.execute("SELECT * FROM collection_hubs WHERE id = ?", (data["hub_id"],)).fetchone()
+        if not hub:
+            raise ValueError("Hub not found")
+        if hub["status"] == "UNAVAILABLE":
+            raise ValueError("Selected hub is temporarily unavailable")
+        if float(hub["available_capacity_kg"]) < float(data["quantity_kg"]):
+            raise ValueError("Hub does not have enough remaining capacity for this quantity")
+
+        cur = conn.execute(
+            """
+            INSERT INTO hub_bookings (
+                booking_code, hub_id, listing_id, farmer_name, commodity, quantity_kg, scheduled_slot, status
+            ) VALUES ('PENDING', ?, ?, ?, ?, ?, ?, 'SCHEDULED')
+            """,
+            (data["hub_id"], data["listing_id"], data["farmer_name"], data["commodity"], data["quantity_kg"], data["scheduled_slot"]),
+        )
+        bid = cur.lastrowid
+        b_code = f"BS-HUB-{bid:04d}"
+        conn.execute("UPDATE hub_bookings SET booking_code = ? WHERE id = ?", (b_code, bid))
+        new_cap = max(0.0, float(hub["available_capacity_kg"]) - float(data["quantity_kg"]))
+        new_status = "NEARLY_FULL" if new_cap < 800 else hub["status"]
+        conn.execute(
+            "UPDATE collection_hubs SET available_capacity_kg = ?, incoming_stock_kg = incoming_stock_kg + ?, status = ? WHERE id = ?",
+            (new_cap, data["quantity_kg"], new_status, data["hub_id"]),
+        )
+        conn.execute("UPDATE farmer_listings SET assigned_hub_id = ? WHERE id = ?", (data["hub_id"], data["listing_id"]))
+        row = conn.execute(
+            "SELECT hb.*, ch.name AS hub_name FROM hub_bookings hb JOIN collection_hubs ch ON ch.id = hb.hub_id WHERE hb.id = ?",
+            (bid,),
+        ).fetchone()
+
+    append_tracking_stage(
+        listing_id=data["listing_id"],
+        stage_key="COLLECTION_SCHEDULED",
+        actor_role="farmer",
+        actor_name=data["farmer_name"],
+        location_name=hub["name"],
+        notes=f"Slot {data['scheduled_slot']} ({b_code})",
+        next_expected_action="Deliver produce to hub for weighing & quality inspection",
+    )
+    return dict(row)
+
+
+def fetch_hub_bookings() -> List[Dict[str, Any]]:
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT hb.*, ch.name AS hub_name FROM hub_bookings hb JOIN collection_hubs ch ON ch.id = hb.hub_id ORDER BY hb.id DESC"
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def fetch_hub_inventory(hub_id: Optional[int] = None) -> List[Dict[str, Any]]:
+    with get_connection() as conn:
+        if hub_id:
+            rows = conn.execute(
+                "SELECT hi.*, ch.name AS hub_name FROM hub_inventory hi JOIN collection_hubs ch ON ch.id = hi.hub_id WHERE hi.hub_id = ? ORDER BY hi.id DESC",
+                (hub_id,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT hi.*, ch.name AS hub_name FROM hub_inventory hi JOIN collection_hubs ch ON ch.id = hi.hub_id ORDER BY hi.id DESC"
+            ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def record_quality_inspection(data: Dict[str, Any]) -> Dict[str, Any]:
+    grade, status, criteria = evaluate_grade_from_criteria(
+        commodity=data["commodity"],
+        visible_damage_pct=float(data["visible_damage_pct"]),
+        spoilage_pct=float(data["spoilage_pct"]),
+        freshness=data["freshness"],
+        requested_grade=data.get("assigned_grade"),
+    )
+
+    with get_connection() as conn:
+        hub = conn.execute("SELECT * FROM collection_hubs WHERE id = ?", (data["hub_id"],)).fetchone()
+        hub_name = hub["name"] if hub else "Collection Hub"
+        cur = conn.execute(
+            """
+            INSERT INTO quality_inspections (
+                inspection_code, listing_id, hub_id, commodity, quantity_received_kg,
+                condition, freshness, size_uniformity, colour_appearance,
+                visible_damage_pct, spoilage_pct, moisture_pct, criteria_used_json,
+                assigned_grade, inspection_status, photo_data_url, inspector_name, notes, buyer_decision
+            ) VALUES ('PENDING', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING')
+            """,
+            (
+                data["listing_id"], data["hub_id"], normalize_commodity(data["commodity"]),
+                data["quantity_received_kg"], data["condition"], data["freshness"],
+                data["size_uniformity"], data["colour_appearance"],
+                data["visible_damage_pct"], data["spoilage_pct"], data.get("moisture_pct"),
+                json.dumps(criteria), grade, status, data.get("photo_data_url", ""),
+                data["inspector_name"], data.get("notes", ""),
+            ),
+        )
+        iid = cur.lastrowid
+        i_code = f"BS-QC-{iid:04d}"
+        conn.execute("UPDATE quality_inspections SET inspection_code = ? WHERE id = ?", (i_code, iid))
+        conn.execute(
+            "INSERT INTO quality_audit_trail (inspection_id, listing_id, actor_role, actor_name, action, details) VALUES (?, ?, 'hub_operator', ?, 'INSPECTION_RECORDED', ?)",
+            (iid, data["listing_id"], data["inspector_name"], f"Grade {grade} ({status}), damage {data['visible_damage_pct']}%"),
+        )
+        if grade in ("A", "B", "C"):
+            conn.execute("UPDATE farmer_listings SET grade = ?, assigned_hub_id = ? WHERE id = ?", (grade, data["hub_id"], data["listing_id"]))
+        # Update or insert hub inventory
+        inv = conn.execute("SELECT id FROM hub_inventory WHERE listing_id = ?", (data["listing_id"],)).fetchone()
+        if inv:
+            conn.execute("UPDATE hub_inventory SET grade = ?, stock_status = 'GRADED', quantity_kg = ? WHERE id = ?", (grade, data["quantity_received_kg"], inv["id"]))
+        else:
+            conn.execute(
+                "INSERT INTO hub_inventory (hub_id, listing_id, commodity, quantity_kg, grade, stock_status) VALUES (?, ?, ?, ?, ?, 'GRADED')",
+                (data["hub_id"], data["listing_id"], normalize_commodity(data["commodity"]), data["quantity_received_kg"], grade),
+            )
+        conn.execute(
+            "UPDATE hub_bookings SET status = 'RECEIVED' WHERE listing_id = ? AND hub_id = ?",
+            (data["listing_id"], data["hub_id"]),
+        )
+        row = conn.execute(
+            "SELECT qi.*, ch.name AS hub_name FROM quality_inspections qi JOIN collection_hubs ch ON ch.id = qi.hub_id WHERE qi.id = ?",
+            (iid,),
+        ).fetchone()
+
+    append_tracking_stage(
+        listing_id=data["listing_id"],
+        stage_key="COLLECTED",
+        actor_role="hub_operator",
+        actor_name=data["inspector_name"],
+        location_name=hub_name,
+        notes=f"Received {data['quantity_received_kg']} kg at hub",
+        next_expected_action="Quality inspection in progress",
+    )
+    append_tracking_stage(
+        listing_id=data["listing_id"],
+        stage_key="QUALITY_INSPECTION",
+        actor_role="hub_operator",
+        actor_name=data["inspector_name"],
+        location_name=hub_name,
+        notes=f"Condition: {data['condition']}, Freshness: {data['freshness']}, Damage: {data['visible_damage_pct']}%",
+        photo_data_url=data.get("photo_data_url", ""),
+        next_expected_action="Assign quality grade",
+    )
+    append_tracking_stage(
+        listing_id=data["listing_id"],
+        stage_key="GRADING_COMPLETED",
+        actor_role="hub_operator",
+        actor_name=data["inspector_name"],
+        location_name=hub_name,
+        notes=f"{i_code}: Assigned Grade {grade} ({status})",
+        next_expected_action="Buyer review of inspection report",
+    )
+    append_tracking_stage(
+        listing_id=data["listing_id"],
+        stage_key="BUYER_REVIEW",
+        actor_role="system",
+        actor_name="BeleSiri Verification",
+        location_name=hub_name,
+        notes="Inspection report published to Buyer Portal",
+        next_expected_action="Buyer to accept, request reinspection, or reject",
+    )
+
+    out = dict(row)
+    out["criteria_used"] = json.loads(out["criteria_used_json"])
+    return out
+
+
+def fetch_quality_reports(listing_id: Optional[int] = None) -> List[Dict[str, Any]]:
+    with get_connection() as conn:
+        if listing_id is not None:
+            rows = conn.execute(
+                "SELECT qi.*, ch.name AS hub_name FROM quality_inspections qi JOIN collection_hubs ch ON ch.id = qi.hub_id WHERE qi.listing_id = ? ORDER BY qi.id DESC",
+                (listing_id,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT qi.*, ch.name AS hub_name FROM quality_inspections qi JOIN collection_hubs ch ON ch.id = qi.hub_id ORDER BY qi.id DESC"
+            ).fetchall()
+    out = []
+    for r in rows:
+        item = dict(r)
+        item["criteria_used"] = json.loads(item["criteria_used_json"])
+        out.append(item)
+    return out
+
+
+def fetch_quality_audit(listing_id: int) -> List[Dict[str, Any]]:
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT * FROM quality_audit_trail WHERE listing_id = ? ORDER BY id DESC",
+            (listing_id,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def record_quality_decision(data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    with get_connection() as conn:
+        conn.execute(
+            "UPDATE quality_inspections SET buyer_decision = ?, buyer_reason = ? WHERE id = ?",
+            (data["decision"], data.get("reason", ""), data["inspection_id"]),
+        )
+        conn.execute(
+            "INSERT INTO quality_audit_trail (inspection_id, listing_id, actor_role, actor_name, action, details) VALUES (?, ?, 'buyer', ?, ?, ?)",
+            (data["inspection_id"], data["listing_id"], data["buyer_name"], f"BUYER_{data['decision']}", data.get("reason", "")),
+        )
+        if data["decision"] == "REJECTED":
+            conn.execute(
+                "INSERT INTO notifications (target_role, title, message, notif_type) VALUES ('farmer', ?, ?, 'alert')",
+                (
+                    f"Buyer Rejected Quality on Listing #{data['listing_id']}",
+                    f"Reason: {data.get('reason') or 'Quality mismatch'}. Options: request reinspection, route to another buyer, or revise offer.",
+                ),
+            )
+        row = conn.execute(
+            "SELECT qi.*, ch.name AS hub_name FROM quality_inspections qi JOIN collection_hubs ch ON ch.id = qi.hub_id WHERE qi.id = ?",
+            (data["inspection_id"],),
+        ).fetchone()
+        if not row:
+            return None
+
+    next_act = (
+        "Stage consignment for dispatch & UPI payment"
+        if data["decision"] == "ACCEPTED"
+        else "Reinspection requested or route to alternative buyer"
+    )
+    append_tracking_stage(
+        listing_id=data["listing_id"],
+        stage_key="BUYER_DECISION",
+        actor_role="buyer",
+        actor_name=data["buyer_name"],
+        location_name=row["hub_name"],
+        notes=f"Buyer {data['decision']}: {data.get('reason') or 'Grade confirmed'}",
+        next_expected_action=next_act,
+    )
+    out = dict(row)
+    out["criteria_used"] = json.loads(out["criteria_used_json"])
+    return out
+
+
+def upsert_shipment_location(data: Dict[str, Any]) -> Dict[str, Any]:
+    with get_connection() as conn:
+        lot = conn.execute("SELECT tracking_id FROM farmer_listings WHERE id = ?", (data["listing_id"],)).fetchone()
+        trk = (lot["tracking_id"] if lot and lot["tracking_id"] else f"BS-TRK-{data['listing_id']:04d}")
+        cur = conn.execute(
+            """
+            INSERT INTO shipment_locations (
+                listing_id, tracking_id, mode, lat, lng, location_label, speed_kmh, driver_name, eta_minutes
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (data["listing_id"], trk, data["mode"], data["lat"], data["lng"], data["location_label"], data["speed_kmh"], data["driver_name"], data["eta_minutes"]),
+        )
+        row = conn.execute("SELECT * FROM shipment_locations WHERE id = ?", (cur.lastrowid,)).fetchone()
+    return dict(row)
+
+
+def fetch_latest_shipment(listing_id: int) -> Optional[Dict[str, Any]]:
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT * FROM shipment_locations WHERE listing_id = ? ORDER BY id DESC LIMIT 1",
+            (listing_id,),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def create_payment_order(data: Dict[str, Any]) -> Dict[str, Any]:
+    with get_connection() as conn:
+        ord_row = conn.execute("SELECT * FROM orders WHERE id = ?", (data["order_id"],)).fetchone()
+        if not ord_row:
+            raise ValueError("Order not found")
+
+        fin = compute_order_financials(
+            quantity_kg=float(ord_row["quantity_kg"]),
+            price_per_kg=float(ord_row["agreed_price_per_kg"]),
+            distance_km=float(data.get("distance_km", 30.0)),
+        )
+        _, is_live = get_payment_secret()
+        gateway_mode = "LIVE_RAZORPAY" if is_live else "TEST_MODE_SIMULATED"
+        vpa = data.get("upi_vpa", "buyer@okicici")
+        masked_vpa = vpa[:3] + "***@" + vpa.split("@")[-1] if "@" in vpa else "buyer***@upi"
+
+        cur = conn.execute(
+            """
+            INSERT INTO payments (
+                payment_ref, order_id, listing_id, buyer_name, farmer_name,
+                quantity_kg, price_per_kg, gross_amount_inr, transport_fee_inr,
+                handling_fee_inr, commission_inr, other_charges_inr, net_farmer_payout_inr,
+                payment_method, gateway_mode, gateway_order_id, upi_vpa_masked, upi_intent_uri,
+                status, is_simulated
+            ) VALUES ('PENDING', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, '', 'PAYMENT_INITIATED', ?)
+            """,
+            (
+                ord_row["id"], ord_row["listing_id"], data["buyer_name"], ord_row["farmer_name"],
+                ord_row["quantity_kg"], ord_row["agreed_price_per_kg"],
+                fin["gross_amount_inr"], fin["transport_fee_inr"], fin["handling_fee_inr"],
+                fin["commission_inr"], fin["other_charges_inr"], fin["net_farmer_payout_inr"],
+                data["payment_method"], gateway_mode, masked_vpa, 0 if is_live else 1,
+            ),
+        )
+        pid = cur.lastrowid
+        p_ref = f"BS-PAY-{pid:05d}"
+        gw_order_id = f"order_bs_{pid:05d}"
+        intent = (
+            f"upi://pay?pa=belesiri.escrow@icici&pn=BeleSiri%20Farmer%20Escrow"
+            f"&tr={p_ref}&am={fin['gross_amount_inr']:.2f}&cu=INR"
+        )
+        conn.execute(
+            "UPDATE payments SET payment_ref = ?, gateway_order_id = ?, upi_intent_uri = ? WHERE id = ?",
+            (p_ref, gw_order_id, intent, pid),
+        )
+        conn.execute(
+            "INSERT INTO payment_events (payment_id, event_type, signature_verified, payload_summary) VALUES (?, 'ORDER_CREATED', 1, ?)",
+            (pid, f"Gross ₹{fin['gross_amount_inr']} · Net Farmer Payout ₹{fin['net_farmer_payout_inr']}"),
+        )
+        row = conn.execute("SELECT * FROM payments WHERE id = ?", (pid,)).fetchone()
+
+    append_tracking_stage(
+        listing_id=ord_row["listing_id"],
+        stage_key="PAYMENT_PROCESSING",
+        actor_role="buyer",
+        actor_name=data["buyer_name"],
+        location_name="BeleSiri Payment Escrow",
+        notes=f"{p_ref} initiated ({gateway_mode}) for ₹{fin['gross_amount_inr']}",
+        next_expected_action="Verify payment provider confirmation",
+    )
+    out = dict(row)
+    out["is_simulated"] = bool(out["is_simulated"])
+    if out["is_simulated"]:
+        # In explicit test mode only, provide deterministic test payment signature preview for test verification
+        out["test_signature_preview"] = generate_payment_signature(gw_order_id, f"pay_test_{pid:05d}")
+    return out
+
+
+def verify_and_settle_payment(
+    payment_id: int, gateway_order_id: str, gateway_payment_id: str, signature: str
+) -> Dict[str, Any]:
+    if not verify_payment_signature(gateway_order_id, gateway_payment_id, signature):
+        with get_connection() as conn:
+            conn.execute("UPDATE payments SET status = 'PAYMENT_FAILED' WHERE id = ?", (payment_id,))
+            conn.execute(
+                "INSERT INTO payment_events (payment_id, event_type, signature_verified, payload_summary) VALUES (?, 'SIGNATURE_FAILED', 0, 'Invalid HMAC signature')",
+                (payment_id,),
+            )
+        raise ValueError("Payment signature verification failed")
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with get_connection() as conn:
+        pay = conn.execute("SELECT * FROM payments WHERE id = ?", (payment_id,)).fetchone()
+        if not pay:
+            raise ValueError("Payment not found")
+        if pay["gateway_order_id"] != gateway_order_id:
+            raise ValueError("Gateway order ID mismatch")
+
+        conn.execute(
+            "UPDATE payments SET status = 'PAID', gateway_payment_id = ?, verified_at = ? WHERE id = ?",
+            (gateway_payment_id, now_iso, payment_id),
+        )
+        conn.execute(
+            "UPDATE orders SET status = 'COMPLETED' WHERE id = ?",
+            (pay["order_id"],),
+        )
+        conn.execute(
+            "INSERT INTO payment_events (payment_id, event_type, signature_verified, payload_summary) VALUES (?, 'PAYMENT_VERIFIED', 1, ?)",
+            (payment_id, f"Verified {gateway_payment_id}"),
+        )
+
+        lot = conn.execute("SELECT tracking_id FROM farmer_listings WHERE id = ?", (pay["listing_id"],)).fetchone()
+        trk = lot["tracking_id"] if lot and lot["tracking_id"] else f"BS-TRK-{pay['listing_id']:04d}"
+        deductions = round(
+            float(pay["transport_fee_inr"]) + float(pay["handling_fee_inr"]) + float(pay["commission_inr"]) + float(pay["other_charges_inr"]),
+            2,
+        )
+        existing_rcpt = conn.execute("SELECT id FROM transaction_receipts WHERE payment_id = ?", (payment_id,)).fetchone()
+        if not existing_rcpt:
+            rcpt_no = f"BS-RCPT-{payment_id:05d}"
+            conn.execute(
+                """
+                INSERT INTO transaction_receipts (
+                    receipt_number, payment_id, order_id, listing_id, tracking_id,
+                    issued_to_farmer, issued_to_buyer, gross_amount_inr, deductions_inr,
+                    net_farmer_payout_inr, gateway_mode, is_simulated, issued_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    rcpt_no, payment_id, pay["order_id"], pay["listing_id"], trk,
+                    pay["farmer_name"], pay["buyer_name"], pay["gross_amount_inr"], deductions,
+                    pay["net_farmer_payout_inr"], pay["gateway_mode"], pay["is_simulated"], now_iso,
+                ),
+            )
+        conn.execute(
+            "INSERT INTO notifications (target_role, title, message, notif_type) VALUES ('farmer', ?, ?, 'payment')",
+            (
+                f"Payment Verified ({pay['payment_ref']})",
+                f"₹{pay['net_farmer_payout_inr']} net payout verified ({pay['gateway_mode']}) for Order #{pay['order_id']}.",
+            ),
+        )
+        row = conn.execute("SELECT * FROM payments WHERE id = ?", (payment_id,)).fetchone()
+
+    append_tracking_stage(
+        listing_id=pay["listing_id"],
+        stage_key="FINAL_QUALITY_CONFIRMATION",
+        actor_role="buyer",
+        actor_name=pay["buyer_name"],
+        location_name="Buyer Destination",
+        notes="Final condition confirmed upon receipt",
+        next_expected_action="Complete verified payment settlement",
+    )
+    append_tracking_stage(
+        listing_id=pay["listing_id"],
+        stage_key="PAYMENT_COMPLETED",
+        actor_role="system",
+        actor_name="BeleSiri Verified Settlement",
+        location_name="UPI Escrow",
+        notes=f"Verified {gateway_payment_id} · Net farmer payout ₹{pay['net_farmer_payout_inr']}",
+        next_expected_action="Transaction settled and receipt available",
+    )
+    out = dict(row)
+    out["is_simulated"] = bool(out["is_simulated"])
+    return out
+
+
+def fetch_payments_history() -> List[Dict[str, Any]]:
+    with get_connection() as conn:
+        rows = conn.execute("SELECT * FROM payments ORDER BY id DESC").fetchall()
+    return [{**dict(r), "is_simulated": bool(r["is_simulated"])} for r in rows]
+
+
+def fetch_transaction_receipt(identifier: int) -> Optional[Dict[str, Any]]:
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT * FROM transaction_receipts WHERE id = ? OR payment_id = ? OR order_id = ?",
+            (identifier, identifier, identifier),
+        ).fetchone()
+    if not row:
+        return None
+    out = dict(row)
+    out["is_simulated"] = bool(out["is_simulated"])
+    return out

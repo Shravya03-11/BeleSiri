@@ -1,8 +1,8 @@
-import { AlertTriangle, ArrowLeft, LineChart, Sprout, Store } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, LineChart, Sprout, Store, Warehouse } from 'lucide-react'
 import { Bilingual } from './Bilingual'
 import { LogoMark } from './LogoMark'
 
-export type UserRole = 'landing' | 'farmer' | 'buyer'
+export type UserRole = 'landing' | 'farmer' | 'buyer' | 'hub_operator'
 export type ActiveView = 'portal' | 'intelligence' | 'market-watch'
 
 interface BrandHeaderProps {
@@ -63,12 +63,26 @@ export function BrandHeader({
                 >
                   {role === 'farmer' ? (
                     <Sprout className="h-3.5 w-3.5" />
+                  ) : role === 'hub_operator' ? (
+                    <Warehouse className="h-3.5 w-3.5" />
                   ) : (
                     <Store className="h-3.5 w-3.5" />
                   )}
                   <Bilingual
-                    en={role === 'farmer' ? 'Farmer Desk' : 'Buyer Desk'}
-                    kn={role === 'farmer' ? 'ರೈತ ವಿಭಾಗ' : 'ಖರೀದಿದಾರ'}
+                    en={
+                      role === 'farmer'
+                        ? 'Farmer Desk'
+                        : role === 'hub_operator'
+                          ? 'Hub Operator Desk'
+                          : 'Buyer Desk'
+                    }
+                    kn={
+                      role === 'farmer'
+                        ? 'ರೈತ ವಿಭಾಗ'
+                        : role === 'hub_operator'
+                          ? 'ಕೇಂದ್ರ ನಿರ್ವಹಣೆ'
+                          : 'ಖರೀದಿದಾರ'
+                    }
                     inline
                     knClassName={activeView === 'portal' ? 'text-white/85' : 'text-[#4A6852]'}
                   />

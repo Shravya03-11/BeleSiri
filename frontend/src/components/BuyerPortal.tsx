@@ -7,10 +7,12 @@ import {
   Database,
   Filter,
   Handshake,
+  IndianRupee,
   MapPin,
   Phone,
   RefreshCw,
   Search,
+  Truck,
   User,
 } from 'lucide-react'
 import {
@@ -23,10 +25,15 @@ import {
   type MatchedListing,
   type OfferRecord,
   type OrderRecord,
+  type PaymentRecord,
 } from '../api/client'
 import { Bilingual, CountUpNumber } from './Bilingual'
+import { HubsAndMap } from './HubsAndMap'
+import { QualityReportModal } from './QualityReportModal'
+import { TrackProduceTimeline } from './TrackProduceTimeline'
+import { UpiPaymentModal } from './UpiPaymentModal'
 
-type BuyerTab = 'discover' | 'requirements' | 'orders' | 'profile' | 'market'
+type BuyerTab = 'discover' | 'requirements' | 'orders' | 'track' | 'profile' | 'market'
 
 const BUYER_CATEGORIES = [
   'Wholesaler',
@@ -69,6 +76,10 @@ export function BuyerPortal() {
   const [orders, setOrders] = useState<OrderRecord[]>([])
   const [buyers, setBuyers] = useState<BuyerProfile[]>([])
   const [marketPrices, setMarketPrices] = useState<MarketPriceRecord[]>([])
+  const [payments, setPayments] = useState<PaymentRecord[]>([])
+  const [qualityListingId, setQualityListingId] = useState<number | null>(null)
+  const [payOrder, setPayOrder] = useState<OrderRecord | null>(null)
+  const [trackIdentifier, setTrackIdentifier] = useState<string | number | null>(null)
   const [loading, setLoading] = useState(true)
   const [notice, setNotice] = useState<{ en: string; kn: string } | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -113,25 +124,35 @@ export function BuyerPortal() {
     setError(null)
     try {
       const distNum = maxDistanceKm === 'all' ? null : Number(maxDistanceKm)
-      const [locs, lotRows, reqRows, matchRows, offerRows, orderRows, buyerRows, priceRows] =
-        await Promise.all([
-          api.getLocations(),
-          api.getListings({
-            buyerLocation,
-            crop: cropSearch,
-            district: districtFilter || undefined,
-            grade: gradeFilter,
-            maxPrice: maxPriceFilter ? Number(maxPriceFilter) : null,
-            maxDistanceKm: distNum,
-            includeSold,
-          }),
-          api.getBuyerRequirements(),
-          api.getMatches(),
-          api.getOffers(),
-          api.getOrders(),
-          api.getBuyers(),
-          api.getMarketPrices(),
-        ])
+      const [
+        locs,
+        lotRows,
+        reqRows,
+        matchRows,
+        offerRows,
+        orderRows,
+        buyerRows,
+        priceRows,
+        payRows,
+      ] = await Promise.all([
+        api.getLocations(),
+        api.getListings({
+          buyerLocation,
+          crop: cropSearch,
+          district: districtFilter || undefined,
+          grade: gradeFilter,
+          maxPrice: maxPriceFilter ? Number(maxPriceFilter) : null,
+          maxDistanceKm: distNum,
+          includeSold,
+        }),
+        api.getBuyerRequirements(),
+        api.getMatches(),
+        api.getOffers(),
+        api.getOrders(),
+        api.getBuyers(),
+        api.getMarketPrices(),
+        api.getPaymentsHistory(),
+      ])
       if (locs.length > 0) setLocations(locs)
       setListings(lotRows)
       setRequirements(reqRows)
@@ -140,6 +161,7 @@ export function BuyerPortal() {
       setOrders(orderRows)
       setBuyers(buyerRows)
       setMarketPrices(priceRows)
+      setPayments(payRows)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load Buyer Portal')
     } finally {
@@ -340,7 +362,8 @@ export function BuyerPortal() {
               [
                 ['discover', `Browse Produce (${filteredListings.length})`, 'ಬೆಳೆ ಹುಡುಕಿ', Search],
                 ['requirements', `Demand & Matches (${matches.length})`, 'ಬೇಡಿಕೆ', Filter],
-                ['orders', `Offers & Orders (${offers.length})`, 'ಆರ್ಡರ್‌ಗಳು', ClipboardCheck],
+                ['orders', `Orders & UPI (${orders.length})`, 'ಆರ್ಡರ್ ಮತ್ತು ಪಾವತಿ', ClipboardCheck],
+                ['track', 'Track Shipments & Hubs', 'ಸಾಗಣೆ ಮತ್ತು ಕೇಂದ್ರ', Truck],
                 ['profile', `Buyer Network (${buyers.length})`, 'ಖರೀದಿದಾರರು', Building2],
                 ['market', `Market Data (${marketPrices.length})`, 'ಮಾರುಕಟ್ಟೆ ದರ', Database],
               ] as const
@@ -556,6 +579,11 @@ export function BuyerPortal() {
                               <span className="rounded-md bg-[#EAF2EA] px-2 py-0.5 text-[10px] font-semibold text-[#2F6B3F]">
                                 Grade {lot.grade}
                               </span>
+                              {lot.tracking_id && (
+                                <span className="rounded-md border border-[#D4CCB8] bg-[#FAF8F2] px-2 py-0.5 font-mono text-[10px] font-semibold text-[#1B3B24]">
+                                  {lot.tracking_id}
+                                </span>
+                              )}
                               <span
                                 className={`rounded-md px-2 py-0.5 text-[10px] font-medium ${
                                   lot.is_demo
@@ -639,6 +667,27 @@ export function BuyerPortal() {
                             inline
                             knClassName="text-white/85"
                           />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setQualityListingId(lot.id)}
+                          className="inline-flex items-center justify-center gap-1 rounded-xl border border-[#D4CCB8] bg-white px-2.5 py-2 text-[11px] font-semibold text-[#1B3B24] hover:border-[#2F6B3F]"
+                        >
+                          <ClipboardCheck className="h-3.5 w-3.5 text-[#2F6B3F]" />
+                          QC
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTrackIdentifier(lot.tracking_id || lot.id)
+                            setTab('track')
+                          }}
+                          className="inline-flex items-center justify-center gap-1 rounded-xl border border-[#D4CCB8] bg-white px-2.5 py-2 text-[11px] font-semibold text-[#1B3B24] hover:border-[#2F6B3F]"
+                        >
+                          <Truck className="h-3.5 w-3.5 text-[#2F6B3F]" />
+                          Track
                         </button>
                       </div>
 
@@ -1058,36 +1107,59 @@ export function BuyerPortal() {
                         </span>
                       </td>
                       <td className="px-4 py-3 text-right">
-                        {ord.status === 'CONFIRMED' && (
+                        <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
                           <button
                             type="button"
-                            onClick={() => void handleOrderProgress(ord.id, 'PICKUP_SCHEDULED')}
-                            className="rounded-lg border border-[#2F6B3F] bg-[#F4F8F4] px-3 py-1 text-[11px] font-semibold text-[#2F6B3F]"
+                            onClick={() => setQualityListingId(ord.listing_id)}
+                            className="rounded-lg border border-[#D4CCB8] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1B3B24]"
                           >
-                            Schedule Pickup
+                            Quality
                           </button>
-                        )}
-                        {ord.status === 'PICKUP_SCHEDULED' && (
-                          <button
-                            type="button"
-                            onClick={() => void handleOrderProgress(ord.id, 'DISPATCHED')}
-                            className="rounded-lg border border-[#2F6B3F] bg-[#F4F8F4] px-3 py-1 text-[11px] font-semibold text-[#2F6B3F]"
-                          >
-                            Mark Dispatched
-                          </button>
-                        )}
-                        {ord.status === 'DISPATCHED' && (
-                          <button
-                            type="button"
-                            onClick={() => void handleOrderProgress(ord.id, 'COMPLETED')}
-                            className="rounded-lg bg-[#2F6B3F] px-3 py-1 text-[11px] font-semibold text-white"
-                          >
-                            Mark Completed
-                          </button>
-                        )}
-                        {ord.status === 'COMPLETED' && (
-                          <span className="text-[11px] font-medium text-[#5A6D5E]">Settled</span>
-                        )}
+                          {payments.some((p) => p.order_id === ord.id && p.status === 'PAID') ? (
+                            <span className="rounded-lg bg-[#E8F4EC] px-2.5 py-1 text-[11px] font-bold text-[#1F6E43]">
+                              UPI Paid · ರಶೀದಿ ಸಿದ್ಧ
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setPayOrder(ord)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-[#2F6B3F] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#235230]"
+                            >
+                              <IndianRupee className="h-3 w-3" />
+                              Pay UPI
+                            </button>
+                          )}
+                          {ord.status === 'CONFIRMED' && (
+                            <button
+                              type="button"
+                              onClick={() => void handleOrderProgress(ord.id, 'PICKUP_SCHEDULED')}
+                              className="rounded-lg border border-[#2F6B3F] bg-[#F4F8F4] px-3 py-1 text-[11px] font-semibold text-[#2F6B3F]"
+                            >
+                              Schedule Pickup
+                            </button>
+                          )}
+                          {ord.status === 'PICKUP_SCHEDULED' && (
+                            <button
+                              type="button"
+                              onClick={() => void handleOrderProgress(ord.id, 'DISPATCHED')}
+                              className="rounded-lg border border-[#2F6B3F] bg-[#F4F8F4] px-3 py-1 text-[11px] font-semibold text-[#2F6B3F]"
+                            >
+                              Mark Dispatched
+                            </button>
+                          )}
+                          {ord.status === 'DISPATCHED' && (
+                            <button
+                              type="button"
+                              onClick={() => void handleOrderProgress(ord.id, 'COMPLETED')}
+                              className="rounded-lg bg-[#2F6B3F] px-3 py-1 text-[11px] font-semibold text-white"
+                            >
+                              Mark Completed
+                            </button>
+                          )}
+                          {ord.status === 'COMPLETED' && (
+                            <span className="text-[11px] font-medium text-[#5A6D5E]">Settled</span>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -1098,7 +1170,26 @@ export function BuyerPortal() {
         </div>
       )}
 
-      {/* TAB 4: BUYER REGISTRATION & NETWORK */}
+      {/* TAB 4: TRACK SHIPMENTS & HUB ROUTE MAP */}
+      {tab === 'track' && (
+        <div className="mt-5 space-y-6">
+          <HubsAndMap
+            role="buyer"
+            listings={listings}
+            defaultOrigin={buyerLocation}
+            onBookingCreated={() => void loadWorkspace()}
+          />
+          <TrackProduceTimeline
+            listings={listings}
+            initialIdentifier={trackIdentifier}
+            role="buyer"
+            actorName={offerBuyerName || 'Registered Buyer'}
+            onOpenQualityReport={(id) => setQualityListingId(id)}
+          />
+        </div>
+      )}
+
+      {/* TAB 5: BUYER REGISTRATION & NETWORK */}
       {tab === 'profile' && (
         <div className="mt-5 grid gap-5 lg:grid-cols-12">
           <section className="rounded-2xl border border-[#DFD8C8] bg-white p-5 shadow-xs lg:col-span-5">
@@ -1443,6 +1534,21 @@ export function BuyerPortal() {
           </div>
         </div>
       )}
+
+      <QualityReportModal
+        listingId={qualityListingId}
+        role="buyer"
+        buyerName={offerBuyerName}
+        onClose={() => setQualityListingId(null)}
+        onDecisionSaved={() => void loadWorkspace()}
+      />
+
+      <UpiPaymentModal
+        order={payOrder}
+        buyerName={offerBuyerName}
+        onClose={() => setPayOrder(null)}
+        onPaymentSettled={() => void loadWorkspace()}
+      />
     </main>
     </div>
   )

@@ -1,4 +1,4 @@
-import { ArrowRight, Leaf } from 'lucide-react'
+import { ArrowRight, Leaf, Warehouse } from 'lucide-react'
 import { Bilingual } from './Bilingual'
 import { BrandHeader } from './BrandHeader'
 import { LogoMark } from './LogoMark'
@@ -6,7 +6,7 @@ import { LogoMark } from './LogoMark'
 interface HeroLandingProps {
   introDone: boolean
   onSkipIntro: () => void
-  onSelectRole: (role: 'farmer' | 'buyer') => void
+  onSelectRole: (role: 'farmer' | 'buyer' | 'hub_operator') => void
 }
 
 export function HeroLanding({ introDone, onSkipIntro, onSelectRole }: HeroLandingProps) {
@@ -151,6 +151,33 @@ export function HeroLanding({ introDone, onSkipIntro, onSelectRole }: HeroLandin
                     <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
                   </div>
                 </div>
+              </button>
+            </div>
+
+            {/* Hub Operator / Quality Inspector Entry Card */}
+            <div className="mt-5 flex justify-center">
+              <button
+                type="button"
+                onClick={() => onSelectRole('hub_operator')}
+                className="group flex w-full max-w-2xl flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#D4CCB8] bg-white/92 px-5 py-3.5 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-[#2F6B3F] hover:bg-white"
+              >
+                <div className="flex items-center gap-3">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#E8F4EC] text-[#2F6B3F]">
+                    <Warehouse className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <Bilingual
+                      en="I'm a Hub Operator / Quality Inspector"
+                      kn="ನಾನು ಸಂಗ್ರಹಣಾ ಕೇಂದ್ರ ನಿರ್ವಾಹಕ / ಗುಣಮಟ್ಟ ತಪಾಸಕ"
+                      enClassName="text-sm font-bold text-[#1B3B24]"
+                      knClassName="text-xs font-medium text-[#2F6B3F]"
+                    />
+                  </div>
+                </div>
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#2F6B3F]">
+                  <Bilingual en="Open Hub Desk" kn="ಕೇಂದ್ರ ತೆರೆಯಿರಿ" inline />
+                  <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
+                </span>
               </button>
             </div>
           </div>

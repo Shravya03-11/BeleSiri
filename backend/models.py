@@ -337,6 +337,9 @@ class FarmerListingOut(BaseModel):
     is_demo: bool
     data_source: str
     status: str
+    tracking_id: Optional[str] = None
+    assigned_hub_id: Optional[int] = None
+    current_stage: str = "PRODUCE_LISTED"
     created_at: str
     distance_km: Optional[float] = None
     estimated_travel_hours: Optional[float] = None
@@ -458,3 +461,216 @@ class ImpactMetrics(BaseModel):
     total_avoided_loss_inr: float
     waste_diverted_pct: float
     is_simulated: bool = True
+
+
+# --- Supply Chain: Hubs, Quality Inspection, Tracking, Shipments & UPI Payments ---
+
+
+class CollectionHubOut(BaseModel):
+    id: int
+    hub_code: str
+    name: str
+    district: str
+    address: str
+    lat: float
+    lng: float
+    operating_hours: str
+    contact_phone: str
+    operator_name: str
+    supported_commodities: List[str]
+    daily_capacity_kg: float
+    available_capacity_kg: float
+    storage_capacity_kg: float
+    has_cold_storage: bool
+    has_sorting_grading: bool
+    status: str
+    incoming_stock_kg: float
+    outgoing_stock_kg: float
+    distance_km: Optional[float] = None
+    travel_hours: Optional[float] = None
+    estimated_transport_inr: Optional[float] = None
+    reasons: List[str] = Field(default_factory=list)
+
+
+class HubCapacityUpdate(BaseModel):
+    available_capacity_kg: float = Field(ge=0, le=100000)
+    status: str = Field(pattern="^(AVAILABLE|HIGH_CAPACITY|NEARLY_FULL|UNAVAILABLE)$")
+    incoming_stock_kg: Optional[float] = Field(default=None, ge=0)
+    outgoing_stock_kg: Optional[float] = Field(default=None, ge=0)
+
+
+class HubBookingCreate(BaseModel):
+    hub_id: int
+    listing_id: int
+    farmer_name: str = Field(min_length=2, max_length=80)
+    commodity: str = Field(min_length=2, max_length=60)
+    quantity_kg: float = Field(gt=0, le=100000)
+    scheduled_slot: str = Field(default="Today 10:00 AM - 12:00 PM", max_length=80)
+
+
+class HubBookingOut(BaseModel):
+    id: int
+    booking_code: str
+    hub_id: int
+    hub_name: str
+    listing_id: int
+    farmer_name: str
+    commodity: str
+    quantity_kg: float
+    scheduled_slot: str
+    status: str
+    created_at: str
+
+
+class QualityInspectCreate(BaseModel):
+    listing_id: int
+    hub_id: int
+    commodity: str = Field(min_length=2, max_length=60)
+    quantity_received_kg: float = Field(gt=0, le=100000)
+    condition: str = Field(default="Good", max_length=60)
+    freshness: str = Field(default="High", max_length=40)
+    size_uniformity: str = Field(default="Uniform", max_length=60)
+    colour_appearance: str = Field(default="Vibrant & clean", max_length=80)
+    visible_damage_pct: float = Field(ge=0, le=100, default=2.0)
+    spoilage_pct: float = Field(ge=0, le=100, default=0.5)
+    moisture_pct: Optional[float] = Field(default=None, ge=0, le=100)
+    assigned_grade: Optional[str] = Field(default=None, pattern="^(A|B|C|REJECTED)$")
+    photo_data_url: str = Field(default="")
+    inspector_name: str = Field(min_length=2, max_length=80, default="Hub Operator")
+    notes: str = Field(default="", max_length=200)
+
+
+class QualityInspectionOut(BaseModel):
+    id: int
+    inspection_code: str
+    listing_id: int
+    hub_id: int
+    hub_name: str
+    commodity: str
+    quantity_received_kg: float
+    condition: str
+    freshness: str
+    size_uniformity: str
+    colour_appearance: str
+    visible_damage_pct: float
+    spoilage_pct: float
+    moisture_pct: Optional[float] = None
+    criteria_used: Dict[str, Any]
+    assigned_grade: str
+    inspection_status: str
+    photo_data_url: str
+    inspector_name: str
+    notes: str
+    buyer_decision: str
+    buyer_reason: str
+    inspected_at: str
+
+
+class QualityDecisionIn(BaseModel):
+    listing_id: int
+    inspection_id: int
+    buyer_name: str = Field(min_length=2, max_length=80)
+    decision: str = Field(pattern="^(ACCEPTED|REINSPECT_REQUESTED|REJECTED)$")
+    reason: str = Field(default="", max_length=200)
+
+
+class TrackingEventOut(BaseModel):
+    id: int
+    listing_id: int
+    tracking_id: str
+    stage_index: int
+    stage_key: str
+    stage_label: str
+    actor_role: str
+    actor_name: str
+    location_name: str
+    notes: str
+    photo_data_url: str
+    next_expected_action: str
+    is_demo: bool
+    created_at: str
+
+
+class ConsignmentStatusUpdate(BaseModel):
+    stage_key: str
+    actor_name: str = Field(default="Hub Operator", max_length=80)
+    location_name: str = Field(default="Collection Hub", max_length=80)
+    notes: str = Field(default="", max_length=200)
+    photo_data_url: str = Field(default="")
+
+
+class ShipmentLocationIn(BaseModel):
+    listing_id: int
+    mode: str = Field(pattern="^(GPS_LIVE|MANUAL_MILESTONE)$", default="MANUAL_MILESTONE")
+    lat: float
+    lng: float
+    location_label: str = Field(min_length=2, max_length=120)
+    speed_kmh: float = Field(ge=0, le=120, default=35.0)
+    driver_name: str = Field(default="Assigned Logistics Partner", max_length=80)
+    eta_minutes: int = Field(ge=0, le=2000, default=45)
+
+
+class ShipmentLocationOut(ShipmentLocationIn):
+    id: int
+    tracking_id: str
+    updated_at: str
+
+
+class PaymentCreateOrderIn(BaseModel):
+    order_id: int
+    buyer_name: str = Field(min_length=2, max_length=100)
+    payment_method: str = Field(pattern="^(UPI|BANK_TRANSFER)$", default="UPI")
+    distance_km: float = Field(ge=0, le=1000, default=30.0)
+    upi_vpa: str = Field(default="buyer@okicici", max_length=80)
+
+
+class PaymentVerifyIn(BaseModel):
+    payment_id: int
+    gateway_order_id: str
+    gateway_payment_id: str
+    signature: str
+
+
+class PaymentOut(BaseModel):
+    id: int
+    payment_ref: str
+    order_id: int
+    listing_id: int
+    buyer_name: str
+    farmer_name: str
+    quantity_kg: float
+    price_per_kg: float
+    gross_amount_inr: float
+    transport_fee_inr: float
+    handling_fee_inr: float
+    commission_inr: float
+    other_charges_inr: float
+    net_farmer_payout_inr: float
+    payment_method: str
+    gateway_mode: str
+    gateway_order_id: str
+    gateway_payment_id: str
+    upi_vpa_masked: str
+    upi_intent_uri: str
+    test_signature_preview: Optional[str] = None
+    status: str
+    is_simulated: bool
+    created_at: str
+    verified_at: Optional[str] = None
+
+
+class TransactionReceiptOut(BaseModel):
+    id: int
+    receipt_number: str
+    payment_id: int
+    order_id: int
+    listing_id: int
+    tracking_id: str
+    issued_to_farmer: str
+    issued_to_buyer: str
+    gross_amount_inr: float
+    deductions_inr: float
+    net_farmer_payout_inr: float
+    gateway_mode: str
+    is_simulated: bool
+    issued_at: str

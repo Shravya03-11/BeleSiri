@@ -22,6 +22,7 @@ import {
   TrendingDown,
   TrendingUp,
   Truck,
+  Warehouse,
 } from 'lucide-react'
 import {
   api,
@@ -36,11 +37,15 @@ import {
   type OfferRecord,
   type OptimizeResponse,
   type OrderRecord,
+  type PaymentRecord,
 } from '../api/client'
 import { Bilingual, CountUpNumber } from './Bilingual'
+import { HubsAndMap } from './HubsAndMap'
+import { QualityReportModal } from './QualityReportModal'
+import { TrackProduceTimeline } from './TrackProduceTimeline'
 import { VoiceAssistant, type VoiceDraft } from './VoiceAssistant'
 
-type FarmerTab = 'home' | 'add' | 'find' | 'listings' | 'earnings'
+type FarmerTab = 'home' | 'add' | 'find' | 'listings' | 'earnings' | 'track' | 'hubs'
 type ListingFilter = 'all' | 'active' | 'matched' | 'pending_offers' | 'sold' | 'expired'
 
 const CROP_PRESETS = [
@@ -84,6 +89,9 @@ export function FarmerPortal({
   const [notifications, setNotifications] = useState<NotificationRecord[]>([])
   const [showNotifs, setShowNotifs] = useState(false)
   const [impact, setImpact] = useState<ImpactMetrics | null>(null)
+  const [payments, setPayments] = useState<PaymentRecord[]>([])
+  const [trackTargetId, setTrackTargetId] = useState<string | number | null>(null)
+  const [qualityModalListingId, setQualityModalListingId] = useState<number | null>(null)
 
   // Add Produce Form state
   const [cropName, setCropName] = useState('Chrysanthemum')
@@ -111,17 +119,27 @@ export function FarmerPortal({
 
   const refreshAll = async () => {
     try {
-      const [locs, lotRows, offerRows, orderRows, matchRows, notifRows, impactData, alertRows] =
-        await Promise.all([
-          api.getLocations(),
-          api.getListings({ includeSold: true }),
-          api.getOffers(),
-          api.getOrders(),
-          api.getMatches(),
-          api.getNotifications('farmer'),
-          api.getImpact(),
-          api.getMarketWatchAlerts(false),
-        ])
+      const [
+        locs,
+        lotRows,
+        offerRows,
+        orderRows,
+        matchRows,
+        notifRows,
+        impactData,
+        alertRows,
+        payRows,
+      ] = await Promise.all([
+        api.getLocations(),
+        api.getListings({ includeSold: true }),
+        api.getOffers(),
+        api.getOrders(),
+        api.getMatches(),
+        api.getNotifications('farmer'),
+        api.getImpact(),
+        api.getMarketWatchAlerts(false),
+        api.getPaymentsHistory(),
+      ])
       if (locs.length > 0) setLocations(locs)
       setListings(lotRows)
       setOffers(offerRows)
@@ -130,6 +148,7 @@ export function FarmerPortal({
       setNotifications(notifRows)
       setImpact(impactData)
       setWatchAlerts(alertRows)
+      setPayments(payRows)
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to reach BeleSiri server')
     }
@@ -533,7 +552,7 @@ export function FarmerPortal({
             </div>
           </section>
 
-          <section className="grid gap-4 sm:grid-cols-2">
+          <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             <button
               type="button"
               onClick={() => setActiveTab('add')}
@@ -584,6 +603,38 @@ export function FarmerPortal({
 
             <button
               type="button"
+              onClick={() => setActiveTab('track')}
+              className="group flex items-center gap-4 rounded-2xl border border-[#D4E2D4] bg-white p-6 text-left shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:border-[#2F6B3F] hover:shadow-md active:scale-[0.99]"
+            >
+              <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-[#EBF4EC] text-[#2F6B3F] transition group-hover:bg-[#2F6B3F] group-hover:text-white">
+                <Truck className="h-7 w-7" />
+              </span>
+              <Bilingual
+                en="Track My Produce"
+                kn="ನನ್ನ ಬೆಳೆ ಟ್ರ್ಯಾಕಿಂಗ್"
+                enClassName="fluid-h2 font-semibold text-[#1B3B24]"
+                knClassName="text-xs font-medium text-[#2F6B3F]"
+              />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('hubs')}
+              className="group flex items-center gap-4 rounded-2xl border border-[#D4E2D4] bg-white p-6 text-left shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:border-[#2F6B3F] hover:shadow-md active:scale-[0.99]"
+            >
+              <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-[#EBF4EC] text-[#2F6B3F] transition group-hover:bg-[#2F6B3F] group-hover:text-white">
+                <Warehouse className="h-7 w-7" />
+              </span>
+              <Bilingual
+                en="BeleSiri Hubs & Map"
+                kn="ಸಂಗ್ರಹಣಾ ಕೇಂದ್ರಗಳು ಮತ್ತು ನಕ್ಷೆ"
+                enClassName="fluid-h2 font-semibold text-[#1B3B24]"
+                knClassName="text-xs font-medium text-[#2F6B3F]"
+              />
+            </button>
+
+            <button
+              type="button"
               onClick={() => setActiveTab('earnings')}
               className="group flex items-center gap-4 rounded-2xl border border-[#DFD8C8] bg-white p-6 text-left shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:border-[#2F6B3F] hover:shadow-md active:scale-[0.99]"
             >
@@ -591,8 +642,8 @@ export function FarmerPortal({
                 <IndianRupee className="h-7 w-7" />
               </span>
               <Bilingual
-                en="My Earnings & Savings"
-                kn="ನನ್ನ ಆದಾಯ ಮತ್ತು ಉಳಿತಾಯ"
+                en="My Earnings & UPI Payouts"
+                kn="ನನ್ನ ಆದಾಯ ಮತ್ತು ಯುಪಿಐ ಪಾವತಿ"
                 enClassName="fluid-h2 font-semibold text-[#1B3B24]"
                 knClassName="text-xs font-medium text-[#4E633D]"
               />
@@ -1315,6 +1366,11 @@ export function FarmerPortal({
                             <span className="rounded-md bg-[#E8F1E9] px-2 py-0.5 text-[10px] font-semibold text-[#2F6B3F]">
                               Grade {item.grade}
                             </span>
+                            {item.tracking_id && (
+                              <span className="rounded-md border border-[#D4CCB8] bg-white px-2 py-0.5 font-mono text-[10px] font-semibold text-[#1B3B24]">
+                                {item.tracking_id}
+                              </span>
+                            )}
                             {hasMatch && (
                               <span className="rounded-md bg-[#E3F0E5] px-2 py-0.5 text-[10px] font-semibold text-[#1B3B24]">
                                 Matched · ಹೊಂದಾಣಿಕೆ
@@ -1346,6 +1402,23 @@ export function FarmerPortal({
                           </div>
                           <div className="text-xs text-[#5A6D5E]">{item.quantity_kg} kg</div>
                         </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTrackTargetId(item.tracking_id || item.id)
+                            setActiveTab('track')
+                          }}
+                          className="rounded-lg border border-[#2F6B3F] bg-white px-3 py-1.5 text-xs font-semibold text-[#2F6B3F]"
+                        >
+                          Track · ಟ್ರ್ಯಾಕ್
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setQualityModalListingId(item.id)}
+                          className="rounded-lg border border-[#D4CCB8] bg-white px-3 py-1.5 text-xs font-semibold text-[#1B3B24]"
+                        >
+                          Quality · ಗುಣಮಟ್ಟ
+                        </button>
                         <button
                           type="button"
                           onClick={() => {
@@ -1531,8 +1604,79 @@ export function FarmerPortal({
               </div>
             </section>
           )}
+
+          {payments.length > 0 && (
+            <section className="rounded-2xl border border-[#DCE5DA] bg-white p-6 shadow-xs">
+              <Bilingual
+                en={`UPI Payouts & Deductions Ledger (${payments.length})`}
+                kn={`ಯುಪಿಐ ಪಾವತಿ ಮತ್ತು ನಿವ್ವಳ ಆದಾಯ ಲೆಕ್ಕ (${payments.length})`}
+                enClassName="text-base font-semibold text-[#1B3B24]"
+                knClassName="text-xs"
+              />
+              <div className="mt-3 space-y-2.5">
+                {payments.map((p) => (
+                  <div
+                    key={p.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E5DEC9] bg-[#FAF8F2] px-4 py-3 text-xs"
+                  >
+                    <div>
+                      <div className="font-semibold text-[#1B3B24]">
+                        {p.payment_ref} · Order #{p.order_id} ({p.buyer_name})
+                      </div>
+                      <div className="text-[#5A6D5E]">
+                        Gross ₹{p.gross_amount_inr.toFixed(2)} − Deductions ₹
+                        {(p.transport_fee_inr + p.handling_fee_inr + p.commission_inr).toFixed(2)} ={' '}
+                        <strong className="text-[#1F6E43]">
+                          Net Farmer Payout ₹{p.net_farmer_payout_inr.toFixed(2)}
+                        </strong>
+                      </div>
+                    </div>
+                    <span
+                      className={`rounded-md px-2.5 py-1 font-semibold ${
+                        p.status === 'PAID'
+                          ? 'bg-[#E8F4EC] text-[#1F6E43]'
+                          : 'bg-amber-50 text-amber-800'
+                      }`}
+                    >
+                      {p.status} · {p.gateway_mode}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
         </div>
       )}
+
+      {/* TAB 5: TRACK MY PRODUCE (13-STAGE TIMELINE) */}
+      {activeTab === 'track' && (
+        <TrackProduceTimeline
+          listings={listings}
+          initialIdentifier={trackTargetId}
+          role="farmer"
+          actorName={farmerName || 'Farmer'}
+          onOpenQualityReport={(id) => setQualityModalListingId(id)}
+        />
+      )}
+
+      {/* TAB 6: BELESIRI HUBS & ROUTE MAP */}
+      {activeTab === 'hubs' && (
+        <HubsAndMap
+          role="farmer"
+          listings={listings}
+          defaultOrigin={locationName}
+          defaultCommodity={cropName}
+          defaultQty={Number(quantityKg) || 300}
+          onBookingCreated={() => void refreshAll()}
+        />
+      )}
+
+      <QualityReportModal
+        listingId={qualityModalListingId}
+        role="farmer"
+        onClose={() => setQualityModalListingId(null)}
+        onDecisionSaved={() => void refreshAll()}
+      />
 
       <VoiceAssistant onApplyDraft={handleVoiceDraft} />
     </main>
